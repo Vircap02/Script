@@ -79,7 +79,7 @@ local function CustomNotify(title, itemName, itemId, rawIconId, currencyInfo, is
 
     if isCustomIcon then
         IconImage.Image = rawIconId
-    elseif rawIconId and rawIconId > 0 then
+    elseif rawIconId and type(rawIconId) == "number" and rawIconId > 0 then
         IconImage.Image = "rbxassetid://" .. tostring(rawIconId)
     else
         IconImage.Image = "rbxthumb://type=Asset&id=" .. tostring(itemId) .. "&w=150&h=150"
@@ -126,7 +126,7 @@ local function CustomNotify(title, itemName, itemId, rawIconId, currencyInfo, is
     IdLabel.Size = UDim2.new(1, -102, 0, 16)
     IdLabel.Position = UDim2.new(0, 98, 0, 52)
     IdLabel.BackgroundTransparency = 1
-    IdLabel.Text = "ID: " .. tostring(itemId)
+    IdLabel.Text = "Info: " .. tostring(itemId)
     IdLabel.TextColor3 = Color3.fromRGB(150, 150, 170)
     IdLabel.TextSize = 11
     IdLabel.Font = Enum.Font.Gotham
@@ -207,6 +207,52 @@ local function getCurrencyStatus()
     return nil
 end
 
+-- =========================================================================
+-- FITUR BARU: DETEKSI OTOMATIS SAAT POIN / CURRENCY BERTAMBAH / BALIK LAGI
+-- =========================================================================
+local function setupPointTracker()
+    task.spawn(function()
+        local leaderstats = LocalPlayer:WaitForChild("leaderstats", 15)
+        if not leaderstats then return end
+
+        local function trackStat(stat)
+            if stat:IsA("IntValue") or stat:IsA("NumberValue") then
+                local lastValue = stat.Value
+
+                stat.Changed:Connect(function(newValue)
+                    local diff = newValue - lastValue
+                    
+                    -- Jika nilai bertambah (poin masuk / balik lagi)
+                    if diff > 0 then
+                        CustomNotify(
+                            "Poin Balik / Masuk!",
+                            stat.Name .. " (+" .. tostring(diff) .. ")",
+                            "Sebelumnya: " .. tostring(lastValue),
+                            "rbxassetid://85145339544435",
+                            "Total Sekarang: " .. tostring(newValue),
+                            true
+                        )
+                    end
+                    
+                    -- Update nilai terakhir
+                    lastValue = newValue
+                end)
+            end
+        end
+
+        -- Pantau semua stat yang sudah ada di leaderstats
+        for _, stat in ipairs(leaderstats:GetChildren()) do
+            trackStat(stat)
+        end
+
+        -- Pantau jika ada stat baru yang ditambahkan ke leaderstats belakangan
+        leaderstats.ChildAdded:Connect(trackStat)
+    end)
+end
+
+setupPointTracker()
+-- =========================================================================
+
 -- Otomatis Berjalan di Belakang Layar (Background Auto-Refund & Currency Checker)
 MarketplaceService.PromptPurchaseRequestedV2:Connect(function(player, assetId, isRequirement, equipIfPurchased)
     if player == LocalPlayer then
@@ -235,7 +281,6 @@ MarketplaceService.PromptPurchaseRequestedV2:Connect(function(player, assetId, i
         local currStatus = getCurrencyStatus()
         local currText = currStatus and ("Currency (" .. currStatus .. ") - Safe") or "Balance Protected & Refunded"
 
-        -- Diperbaiki agar parameter itemId dikirim angka aslinya (assetId) agar rbxthumb bisa meload foto item
         CustomNotify("Refund Success!", itemName, assetId, rawIconId, currText, false)
     end
 end)
