@@ -2,291 +2,735 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TeleportService = game:GetService("TeleportService")
 local CoreGui = game:GetService("CoreGui")
+local RunService = game:GetService("RunService")
 
 local p = Players.LocalPlayer
+local camera = workspace.CurrentCamera
 
--- Status variabel (Auto Matchmaking langsung diset true agar otomatis aktif saat di-execute)
+local REFUND_SCRIPT_URL = "https://raw.githubusercontent.com/Vircap02/Script/refs/heads/main/AutoRefund"
+
+-- Target player yang dihindari (username & display name dari screenshot)
+local AVOID_NAMES = {
+	["meme_vice50yrs"] = true,
+	["ptw_anne"] = true,
+}
+
+-- Status variabel (Auto Matchmaking & Avoid Target langsung diset true saat di-execute)
 local autoResetLoopActive = false
 local matchmakingActive = true 
 local inMatch = false
 local autoRejoinMatchActive = false
+local avoidTargetActive = true
+local isHoppingServer = false
+local isMinimized = false
+local isRefunding = false
+
+-- Variabel untuk Spectate
+local spectatingActive = false
+local spectatorIndex = 1
+local spectatorConnection = nil
+local currentSpectatedPlayer = nil
+local spectateLabelRef = nil
 
 -- Variabel referensi visual untuk toggle Auto Matchmaking
 local matchmakingSwitchBtn = nil
 local matchmakingCircle = nil
 
+-- Variabel referensi untuk detail GUI
+local winsInfoLabelRef = nil
+local afkInfoLabelRef = nil
+
+-- Fungsi cek apakah player termasuk target yang harus dihindari
+local function IsTargetPlayer(plr)
+	if not plr or plr == p then
+		return false
+	end
+	local uname = string.lower(plr.Name or "")
+	local dname = string.lower(plr.DisplayName or "")
+	return AVOID_NAMES[uname] or AVOID_NAMES[dname] or false
+end
+
+-- Fungsi ganti server ke server lain (PlaceId)
+local function HopToAnotherServer()
+	if isHoppingServer or not avoidTargetActive then
+		return
+	end
+	isHoppingServer = true
+	matchmakingActive = false
+	autoResetLoopActive = false
+	autoRejoinMatchActive = false
+
+	task.spawn(function()
+		while avoidTargetActive do
+			local ok = pcall(function()
+				TeleportService:Teleport(game.PlaceId, p)
+			end)
+			if ok then
+				break
+			end
+			task.wait(1.5)
+		end
+	end)
+end
+
+-- Fungsi periksa seluruh player di server saat ini
+local function CheckCurrentPlayersForTarget()
+	if not avoidTargetActive then
+		return
+	end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if IsTargetPlayer(plr) then
+			HopToAnotherServer()
+			break
+		end
+	end
+end
+
+-- Listener jika target player bergabung ke server
+Players.PlayerAdded:Connect(function(plr)
+	if avoidTargetActive and IsTargetPlayer(plr) then
+		HopToAnotherServer()
+	end
+end)
+
+-- Loop pengecekan berkala untuk target player
+task.spawn(function()
+	while task.wait(1) do
+		if avoidTargetActive and not isHoppingServer then
+			CheckCurrentPlayersForTarget()
+		end
+	end
+end)
+
+-- Fungsi helper generik untuk mengambil detail dari elemen GUI target
+local function GetGuiElementDetails(prefix, guiName, frameName, elementName)
+	local playerGui = p:FindFirstChildOfClass("PlayerGui")
+	if not playerGui then
+		return prefix .. ": No GUI"
+	end
+
+	local rootGui = playerGui:FindFirstChild(guiName)
+	if not rootGui then
+		return prefix .. ": N/A"
+	end
+
+	local frame = frameName and rootGui:FindFirstChild(frameName) or rootGui
+	local target = frame and frame:FindFirstChild(elementName)
+	if not target then
+		return prefix .. ": N/A"
+	end
+
+	local textValue = nil
+	local textChild = target:FindFirstChildWhichIsA("TextLabel", true)
+	if textChild and textChild.Text ~= "" then
+		textValue = textChild.Text
+	elseif target:IsA("TextButton") and target.Text ~= "" then
+		textValue = target.Text
+	elseif target:IsA("TextLabel") and target.Text ~= "" then
+		textValue = target.Text
+	end
+
+	local imageId = ""
+	if target:IsA("ImageLabel") or target:IsA("ImageButton") then
+		imageId = tostring(target.Image)
+	end
+
+	local visText = target.Visible and "V" or "H"
+
+	if textValue then
+		return string.format("%s: %s [%s]", prefix, textValue, visText)
+	elseif imageId ~= "" then
+		return string.format("%s IMG [%s]", prefix, visText)
+	else
+		return string.format("%s: OK [%s]", prefix, visText)
+	end
+end
+
+-- Loop pemantau detail WinsImage & AFKPoints secara berkala
+task.spawn(function()
+	while task.wait(0.5) do
+		pcall(function()
+			if winsInfoLabelRef and winsInfoLabelRef.Parent then
+				winsInfoLabelRef.Text = GetGuiElementDetails("WINS", "KillCounter", "Frame", "WinsImage")
+			end
+			if afkInfoLabelRef and afkInfoLabelRef.Parent then
+				afkInfoLabelRef.Text = GetGuiElementDetails("AFK", "AFKPoints", "Frame", "ImageLabel")
+			end
+		end)
+	end
+end)
+
 -- Fungsi untuk mengirim request matchmaking dengan menunggu karakter spawn sempurna terlebih dahulu
 local function TryRequestMatchmaking()
-    task.spawn(function()
-        while matchmakingActive and not inMatch do
-            local char = p.Character or p.CharacterAdded:Wait()
-            local hum = char:WaitForChild("Humanoid", 5)
-            local rootPart = char:WaitForChild("HumanoidRootPart", 5)
-            
-            -- Pastikan karakter benar-benar hidup dan sudah spawn sempurna (tidak dalam kondisi mati)
-            if char and hum and rootPart and hum.Health > 0 then
-                pcall(function() 
-                    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-                    if remotes then
-                        local req = remotes:FindFirstChild("MatchmakingRequest")
-                        if req then
-                            req:FireServer()
-                        end
-                    end
-                end)
-                break -- Berhenti dari loop pengecekan jika request sudah berhasil dikirim
-            end
-            task.wait(1) -- Cek ulang setiap 1 detik jika karakter belum siap
-        end
-    end)
+	task.spawn(function()
+		while matchmakingActive and not inMatch and not isHoppingServer do
+			local char = p.Character or p.CharacterAdded:Wait()
+			local hum = char:WaitForChild("Humanoid", 5)
+			local rootPart = char:WaitForChild("HumanoidRootPart", 5)
+			
+			-- Pastikan karakter benar-benar hidup dan sudah spawn sempurna (tidak dalam kondisi mati)
+			if char and hum and rootPart and hum.Health > 0 then
+				pcall(function() 
+					local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+					if remotes then
+						local req = remotes:FindFirstChild("MatchmakingRequest")
+						if req then
+							req:FireServer()
+						end
+					end
+				end)
+				break -- Berhenti dari loop pengecekan jika request sudah berhasil dikirim
+			end
+			task.wait(1) -- Cek ulang setiap 1 detik jika karakter belum siap
+		end
+	end)
 end
 
 -- Listener status matchmaking dari server
 task.spawn(function()
-    local remotes = ReplicatedStorage:WaitForChild("Remotes", 10)
-    if remotes then
-        local matchStatus = remotes:WaitForChild("MatchmakingStatus", 10)
-        if matchStatus then
-            matchStatus.OnClientEvent:Connect(function(data)
-                if data and data.status then
-                    if data.status == "MatchFound" then
-                        inMatch = true
-                        -- Jika fitur Auto Rejoin Match aktif saat match ditemukan
-                        if autoRejoinMatchActive then
-                            task.wait(0.5)
-                            if #Players:GetPlayers() <= 1 then
-                                TeleportService:Teleport(game.PlaceId, p)
-                            else
-                                TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, p)
-                            end
-                        end
-                    elseif data.status == "MatchOver" or data.status == "Cancelled" then
-                        inMatch = false
-                        -- Jika match dibatalkan/selesai dan toggle auto matchmaking masih nyala, trigger lagi setelah karakter spawn
-                        if matchmakingActive then
-                            task.wait(1)
-                            TryRequestMatchmaking()
-                        end
-                    end
-                end
-            end)
-        end
-    end
+	local remotes = ReplicatedStorage:WaitForChild("Remotes", 10)
+	if remotes then
+		local matchStatus = remotes:WaitForChild("MatchmakingStatus", 10)
+		if matchStatus then
+			matchStatus.OnClientEvent:Connect(function(data)
+				if data and data.status then
+					if data.status == "MatchFound" then
+						inMatch = true
+						-- Jika fitur Auto Rejoin Match aktif saat match ditemukan
+						if autoRejoinMatchActive and not isHoppingServer then
+							task.wait(0.5)
+							if #Players:GetPlayers() <= 1 then
+								TeleportService:Teleport(game.PlaceId, p)
+							else
+								TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, p)
+							end
+						end
+					elseif data.status == "MatchOver" or data.status == "Cancelled" then
+						inMatch = false
+						-- Jika match dibatalkan/selesai dan toggle auto matchmaking masih nyala, trigger lagi setelah karakter spawn
+						if matchmakingActive and not isHoppingServer then
+							task.wait(1)
+							TryRequestMatchmaking()
+						end
+					end
+				end
+			end)
+		end
+	end
 end)
 
 -- Loop untuk Auto Reset (Menunggu karakter benar-benar berdiri/hidup normal agar tidak bug)
 task.spawn(function()
-    while task.wait(0.3) do
-        if autoResetLoopActive and inMatch then
-            local char = p.Character
-            local hum = char and char:FindFirstChildOfClass("Humanoid")
-            local rootPart = char and char:FindFirstChild("HumanoidRootPart")
-            
-            if char and hum and rootPart and hum.Health > 0 then
-                task.wait(0.5) -- Jeda setengah detik setelah berdiri agar aman dari state mati
-                if autoResetLoopActive and inMatch and hum.Health > 0 then
-                    hum.Health = 0
-                end
-            end
-        end
-    end
+	while task.wait(0.3) do
+		if autoResetLoopActive and inMatch and not isHoppingServer then
+			local char = p.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local rootPart = char and char:FindFirstChild("HumanoidRootPart")
+			
+			if char and hum and rootPart and hum.Health > 0 then
+				task.wait(0.5) -- Jeda setengah detik setelah berdiri agar aman dari state mati
+				if autoResetLoopActive and inMatch and hum.Health > 0 and not isHoppingServer then
+					hum.Health = 0
+				end
+			end
+		end
+	end
 end)
+
+-- Fungsi untuk Mengatur Kamera Spectate
+local function UpdateSpectate()
+	if not spectatingActive then
+		if spectatorConnection then
+			spectatorConnection:Disconnect()
+			spectatorConnection = nil
+		end
+		camera.CameraSubject = p.Character and p.Character:FindFirstChildOfClass("Humanoid") or p.Character
+		if spectateLabelRef then
+			spectateLabelRef.Text = "SPEC: OFF"
+		end
+		currentSpectatedPlayer = nil
+		return
+	end
+
+	local validPlayers = {}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= p and plr.Character and plr.Character:FindFirstChildOfClass("Humanoid") then
+			table.insert(validPlayers, plr)
+		end
+	end
+
+	if #validPlayers == 0 then
+		if spectateLabelRef then
+			spectateLabelRef.Text = "SPEC: NONE"
+		end
+		camera.CameraSubject = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+		currentSpectatedPlayer = nil
+		return
+	end
+
+	if spectatorIndex > #validPlayers then
+		spectatorIndex = 1
+	elseif spectatorIndex < 1 then
+		spectatorIndex = #validPlayers
+	end
+
+	currentSpectatedPlayer = validPlayers[spectatorIndex]
+	if currentSpectatedPlayer and currentSpectatedPlayer.Character then
+		local hum = currentSpectatedPlayer.Character:FindFirstChildOfClass("Humanoid")
+		if hum then
+			camera.CameraSubject = hum
+			if spectateLabelRef then
+				spectateLabelRef.Text = "SPEC: " .. currentSpectatedPlayer.Name
+			end
+		end
+	end
+end
 
 -- Membuat ScreenGui bertema Battle
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "DavidHubBattle"
 ScreenGui.ResetOnSpawn = false
 pcall(function()
-    ScreenGui.Parent = CoreGui
+	ScreenGui.Parent = CoreGui
 end)
 if not ScreenGui.Parent then
-    ScreenGui.Parent = p:WaitForChild("PlayerGui")
+	ScreenGui.Parent = p:WaitForChild("PlayerGui")
 end
 
--- Main Frame (Battle Theme: Dark Metal / Red Accents)
+-- Ukuran Main Frame (Mini / Compact untuk HP)
+local expandedSize = UDim2.new(0, 225, 0, 315)
+local minimizedSize = UDim2.new(0, 225, 0, 30)
+
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
-MainFrame.Size = UDim2.new(0, 320, 0, 320)
-MainFrame.Position = UDim2.new(0.5, -160, 0.5, -160)
+MainFrame.Size = expandedSize
+MainFrame.Position = UDim2.new(0.5, -112, 0.5, -157)
 MainFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
 MainFrame.BorderSizePixel = 0
 MainFrame.Active = true
 MainFrame.Draggable = true
+MainFrame.ClipsDescendants = true
 MainFrame.Parent = ScreenGui
 
 -- UICorner untuk Main Frame
 local MainCorner = Instance.new("UICorner")
-MainCorner.CornerRadius = UDim.new(0, 8)
+MainCorner.CornerRadius = UDim.new(0, 7)
 MainCorner.Parent = MainFrame
 
 -- UIStroke (Garis tepi merah ala Battle)
 local MainStroke = Instance.new("UIStroke")
 MainStroke.Color = Color3.fromRGB(180, 40, 40)
-MainStroke.Thickness = 2
+MainStroke.Thickness = 1.5
 MainStroke.Parent = MainFrame
 
 -- Top Bar (Header)
 local TopBar = Instance.new("Frame")
 TopBar.Name = "TopBar"
-TopBar.Size = UDim2.new(1, 0, 0, 40)
+TopBar.Size = UDim2.new(1, 0, 0, 30)
 TopBar.BackgroundColor3 = Color3.fromRGB(35, 30, 35)
 TopBar.BorderSizePixel = 0
 TopBar.Parent = MainFrame
 
 local TopBarCorner = Instance.new("UICorner")
-TopBarCorner.CornerRadius = UDim.new(0, 8)
+TopBarCorner.CornerRadius = UDim.new(0, 7)
 TopBarCorner.Parent = TopBar
 
 -- Judul Hub
 local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, -50, 1, 0)
-Title.Position = UDim2.new(0, 15, 0, 0)
+Title.Size = UDim2.new(1, -60, 1, 0)
+Title.Position = UDim2.new(0, 8, 0, 0)
 Title.BackgroundTransparency = 1
 Title.Font = Enum.Font.GothamBold
-Title.Text = "⚔️ BATTLE FOR UGC"
+Title.Text = "⚔️ BATTLE UGC"
 Title.TextColor3 = Color3.fromRGB(240, 240, 240)
-Title.TextSize = 14
+Title.TextSize = 11
 Title.TextXAlignment = Enum.TextXAlignment.Left
 Title.Parent = TopBar
 
+-- Tombol Minimize (- / +)
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size = UDim2.new(0, 20, 0, 20)
+MinBtn.Position = UDim2.new(1, -46, 0.5, -10)
+MinBtn.BackgroundColor3 = Color3.fromRGB(65, 65, 75)
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.Text = "-"
+MinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+MinBtn.TextSize = 12
+MinBtn.Parent = TopBar
+
+local MinCorner = Instance.new("UICorner")
+MinCorner.CornerRadius = UDim.new(0, 4)
+MinCorner.Parent = MinBtn
+
 -- Tombol Close (X)
 local CloseBtn = Instance.new("TextButton")
-CloseBtn.Size = UDim2.new(0, 30, 0, 30)
-CloseBtn.Position = UDim2.new(1, -35, 0.5, -15)
+CloseBtn.Size = UDim2.new(0, 20, 0, 20)
+CloseBtn.Position = UDim2.new(1, -24, 0.5, -10)
 CloseBtn.BackgroundColor3 = Color3.fromRGB(180, 40, 40)
 CloseBtn.Font = Enum.Font.GothamBold
 CloseBtn.Text = "X"
 CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-CloseBtn.TextSize = 14
+CloseBtn.TextSize = 11
 CloseBtn.Parent = TopBar
 
 local CloseCorner = Instance.new("UICorner")
-CloseCorner.CornerRadius = UDim.new(0, 6)
+CloseCorner.CornerRadius = UDim.new(0, 4)
 CloseCorner.Parent = CloseBtn
 
 CloseBtn.MouseButton1Click:Connect(function()
-    ScreenGui:Destroy()
+	ScreenGui:Destroy()
 end)
 
 -- Container untuk Menu Konten
 local ContentContainer = Instance.new("ScrollingFrame")
-ContentContainer.Size = UDim2.new(1, -20, 1, -55)
-ContentContainer.Position = UDim2.new(0, 10, 0, 48)
+ContentContainer.Size = UDim2.new(1, -12, 1, -38)
+ContentContainer.Position = UDim2.new(0, 6, 0, 34)
 ContentContainer.BackgroundTransparency = 1
 ContentContainer.BorderSizePixel = 0
-ContentContainer.CanvasSize = UDim2.new(0, 0, 0, 240)
-ContentContainer.ScrollBarThickness = 4
+ContentContainer.CanvasSize = UDim2.new(0, 0, 0, 338)
+ContentContainer.ScrollBarThickness = 2
 ContentContainer.Parent = MainFrame
+
+MinBtn.MouseButton1Click:Connect(function()
+	isMinimized = not isMinimized
+	if isMinimized then
+		MinBtn.Text = "+"
+		ContentContainer.Visible = false
+		MainFrame:TweenSize(minimizedSize, Enum.EasingDirection.Out, Enum.EasingStyle.Quad, 0.15, true)
+	else
+		MinBtn.Text = "-"
+		ContentContainer.Visible = true
+		MainFrame:TweenSize(expandedSize, Enum.EasingDirection.Out, Enum.EasingStyle.Quad, 0.15, true)
+	end
+end)
 
 local UIList = Instance.new("UIListLayout")
 UIList.SortOrder = Enum.SortOrder.LayoutOrder
-UIList.Padding = UDim.new(0, 10)
+UIList.Padding = UDim.new(0, 5)
 UIList.Parent = ContentContainer
 
 -- Fungsi pembantu membuat Toggle
 local function CreateBattleToggle(name, defaultState, callback)
-    local ToggleContainer = Instance.new("Frame")
-    ToggleContainer.Size = UDim2.new(1, 0, 0, 42)
-    ToggleContainer.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
-    ToggleContainer.BorderSizePixel = 0
-    ToggleContainer.Parent = ContentContainer
+	local ToggleContainer = Instance.new("Frame")
+	ToggleContainer.Size = UDim2.new(1, 0, 0, 30)
+	ToggleContainer.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+	ToggleContainer.BorderSizePixel = 0
+	ToggleContainer.Parent = ContentContainer
 
-    local ToggleContainerCorner = Instance.new("UICorner")
-    ToggleContainerCorner.CornerRadius = UDim.new(0, 6)
-    ToggleContainerCorner.Parent = ToggleContainer
+	local ToggleContainerCorner = Instance.new("UICorner")
+	ToggleContainerCorner.CornerRadius = UDim.new(0, 5)
+	ToggleContainerCorner.Parent = ToggleContainer
 
-    local Label = Instance.new("TextLabel")
-    Label.Size = UDim2.new(1, -70, 1, 0)
-    Label.Position = UDim2.new(0, 12, 0, 0)
-    Label.BackgroundTransparency = 1
-    Label.Font = Enum.Font.GothamMedium
-    Label.Text = name
-    Label.TextColor3 = Color3.fromRGB(220, 220, 220)
-    Label.TextSize = 13
-    Label.TextXAlignment = Enum.TextXAlignment.Left
-    Label.Parent = ToggleContainer
+	local Label = Instance.new("TextLabel")
+	Label.Size = UDim2.new(1, -46, 1, 0)
+	Label.Position = UDim2.new(0, 8, 0, 0)
+	Label.BackgroundTransparency = 1
+	Label.Font = Enum.Font.GothamMedium
+	Label.Text = name
+	Label.TextColor3 = Color3.fromRGB(220, 220, 220)
+	Label.TextSize = 10
+	Label.TextTruncate = Enum.TextTruncate.AtEnd
+	Label.TextXAlignment = Enum.TextXAlignment.Left
+	Label.Parent = ToggleContainer
 
-    local SwitchBtn = Instance.new("TextButton")
-    SwitchBtn.Size = UDim2.new(0, 45, 0, 24)
-    SwitchBtn.Position = UDim2.new(1, -55, 0.5, -12)
-    SwitchBtn.BackgroundColor3 = defaultState and Color3.fromRGB(180, 40, 40) or Color3.fromRGB(70, 70, 80)
-    SwitchBtn.AutoButtonColor = false
-    SwitchBtn.Text = ""
-    SwitchBtn.Parent = ToggleContainer
+	local SwitchBtn = Instance.new("TextButton")
+	SwitchBtn.Size = UDim2.new(0, 32, 0, 17)
+	SwitchBtn.Position = UDim2.new(1, -38, 0.5, -8.5)
+	SwitchBtn.BackgroundColor3 = defaultState and Color3.fromRGB(180, 40, 40) or Color3.fromRGB(70, 70, 80)
+	SwitchBtn.AutoButtonColor = false
+	SwitchBtn.Text = ""
+	SwitchBtn.Parent = ToggleContainer
 
-    local SwitchCorner = Instance.new("UICorner")
-    SwitchCorner.CornerRadius = UDim.new(1, 0)
-    SwitchCorner.Parent = SwitchBtn
+	local SwitchCorner = Instance.new("UICorner")
+	SwitchCorner.CornerRadius = UDim.new(1, 0)
+	SwitchCorner.Parent = SwitchBtn
 
-    local Circle = Instance.new("Frame")
-    Circle.Size = UDim2.new(0, 18, 0, 18)
-    Circle.Position = defaultState and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9)
-    Circle.BackgroundColor3 = Color3.fromRGB(200, 200, 200)
-    Circle.Parent = SwitchBtn
+	local Circle = Instance.new("Frame")
+	Circle.Size = UDim2.new(0, 11, 0, 11)
+	Circle.Position = defaultState and UDim2.new(1, -14, 0.5, -5.5) or UDim2.new(0, 3, 0.5, -5.5)
+	Circle.BackgroundColor3 = Color3.fromRGB(200, 200, 200)
+	Circle.Parent = SwitchBtn
 
-    local CircleCorner = Instance.new("UICorner")
-    CircleCorner.CornerRadius = UDim.new(1, 0)
-    CircleCorner.Parent = Circle
+	local CircleCorner = Instance.new("UICorner")
+	CircleCorner.CornerRadius = UDim.new(1, 0)
+	CircleCorner.Parent = Circle
 
-    if name == "Auto Matchmaking Request" then
-        matchmakingSwitchBtn = SwitchBtn
-        matchmakingCircle = Circle
-    end
+	if name == "Auto Matchmaking Request" then
+		matchmakingSwitchBtn = SwitchBtn
+		matchmakingCircle = Circle
+	end
 
-    local active = defaultState
-    SwitchBtn.MouseButton1Click:Connect(function()
-        active = not active
-        if active then
-            SwitchBtn.BackgroundColor3 = Color3.fromRGB(180, 40, 40)
-            Circle:TweenPosition(UDim2.new(1, -21, 0.5, -9), Enum.EasingDirection.Out, Enum.EasingStyle.Quad, 0.15, true)
-        else
-            SwitchBtn.BackgroundColor3 = Color3.fromRGB(70, 70, 80)
-            Circle:TweenPosition(UDim2.new(0, 3, 0.5, -9), Enum.EasingDirection.Out, Enum.EasingStyle.Quad, 0.15, true)
-        end
-        callback(active)
-    end)
+	local active = defaultState
+	SwitchBtn.MouseButton1Click:Connect(function()
+		active = not active
+		if active then
+			SwitchBtn.BackgroundColor3 = Color3.fromRGB(180, 40, 40)
+			Circle:TweenPosition(UDim2.new(1, -14, 0.5, -5.5), Enum.EasingDirection.Out, Enum.EasingStyle.Quad, 0.15, true)
+		else
+			SwitchBtn.BackgroundColor3 = Color3.fromRGB(70, 70, 80)
+			Circle:TweenPosition(UDim2.new(0, 3, 0.5, -5.5), Enum.EasingDirection.Out, Enum.EasingStyle.Quad, 0.15, true)
+		end
+		callback(active)
+	end)
 end
 
+-- 0. Baris Info Berdampingan (Kiri: WinsImage | Kanan: AFKPoints.Frame.ImageLabel)
+local StatsRow = Instance.new("Frame")
+StatsRow.Size = UDim2.new(1, 0, 0, 28)
+StatsRow.BackgroundTransparency = 1
+StatsRow.Parent = ContentContainer
+
+local StatsLayout = Instance.new("UIListLayout")
+StatsLayout.FillDirection = Enum.FillDirection.Horizontal
+StatsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+StatsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+StatsLayout.Padding = UDim.new(0, 5)
+StatsLayout.Parent = StatsRow
+
+local WinsCard = Instance.new("Frame")
+WinsCard.Size = UDim2.new(0.5, -2.5, 1, 0)
+WinsCard.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+WinsCard.BorderSizePixel = 0
+WinsCard.Parent = StatsRow
+
+local WinsCardCorner = Instance.new("UICorner")
+WinsCardCorner.CornerRadius = UDim.new(0, 5)
+WinsCardCorner.Parent = WinsCard
+
+local WinsInfoLabel = Instance.new("TextLabel")
+WinsInfoLabel.Size = UDim2.new(1, -8, 1, 0)
+WinsInfoLabel.Position = UDim2.new(0, 4, 0, 0)
+WinsInfoLabel.BackgroundTransparency = 1
+WinsInfoLabel.Font = Enum.Font.GothamBold
+WinsInfoLabel.Text = GetGuiElementDetails("WINS", "KillCounter", "Frame", "WinsImage")
+WinsInfoLabel.TextColor3 = Color3.fromRGB(255, 215, 90)
+WinsInfoLabel.TextSize = 9
+WinsInfoLabel.TextTruncate = Enum.TextTruncate.AtEnd
+WinsInfoLabel.TextXAlignment = Enum.TextXAlignment.Left
+WinsInfoLabel.Parent = WinsCard
+winsInfoLabelRef = WinsInfoLabel
+
+local AfkCard = Instance.new("Frame")
+AfkCard.Size = UDim2.new(0.5, -2.5, 1, 0)
+AfkCard.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+AfkCard.BorderSizePixel = 0
+AfkCard.Parent = StatsRow
+
+local AfkCardCorner = Instance.new("UICorner")
+AfkCardCorner.CornerRadius = UDim.new(0, 5)
+AfkCardCorner.Parent = AfkCard
+
+local AfkInfoLabel = Instance.new("TextLabel")
+AfkInfoLabel.Size = UDim2.new(1, -8, 1, 0)
+AfkInfoLabel.Position = UDim2.new(0, 4, 0, 0)
+AfkInfoLabel.BackgroundTransparency = 1
+AfkInfoLabel.Font = Enum.Font.GothamBold
+AfkInfoLabel.Text = GetGuiElementDetails("AFK", "AFKPoints", "Frame", "ImageLabel")
+AfkInfoLabel.TextColor3 = Color3.fromRGB(120, 220, 255)
+AfkInfoLabel.TextSize = 9
+AfkInfoLabel.TextTruncate = Enum.TextTruncate.AtEnd
+AfkInfoLabel.TextXAlignment = Enum.TextXAlignment.Left
+AfkInfoLabel.Parent = AfkCard
+afkInfoLabelRef = AfkInfoLabel
+
 -- 1. Toggle Auto Matchmaking Request
-CreateBattleToggle("Auto Matchmaking Request", true, function(Value)
-    matchmakingActive = Value
-    if matchmakingActive then
-        TryRequestMatchmaking()
-    end
+CreateBattleToggle("Auto Matchmaking", true, function(Value)
+	matchmakingActive = Value
+	if matchmakingActive and not isHoppingServer then
+		TryRequestMatchmaking()
+	end
 end)
 
--- 2. Toggle Auto Reset Loop
+-- 2. Toggle Avoid Target Player (meme_vice50yrs / ptw_anne)
+CreateBattleToggle("Avoid Target Player", true, function(Value)
+	avoidTargetActive = Value
+	if avoidTargetActive then
+		CheckCurrentPlayersForTarget()
+	end
+end)
+
+-- 3. Toggle Auto Reset Loop
 CreateBattleToggle("Auto Reset Loop", false, function(Value)
-    autoResetLoopActive = Value
+	autoResetLoopActive = Value
 end)
 
--- 3. Toggle Auto Rejoin Match
+-- 4. Toggle Auto Rejoin Match
 CreateBattleToggle("Auto Rejoin Match", false, function(Value)
-    autoRejoinMatchActive = Value
+	autoRejoinMatchActive = Value
 end)
 
--- 4. Tombol Rejoin Server Manual
+-- 5. Panel UI Khusus Spectate Player (Dilengkapi tombol Previous & Next)
+local SpectateContainer = Instance.new("Frame")
+SpectateContainer.Size = UDim2.new(1, 0, 0, 30)
+SpectateContainer.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+SpectateContainer.BorderSizePixel = 0
+SpectateContainer.Parent = ContentContainer
+
+local SpectateContainerCorner = Instance.new("UICorner")
+SpectateContainerCorner.CornerRadius = UDim.new(0, 5)
+SpectateContainerCorner.Parent = SpectateContainer
+
+local SpectateLabel = Instance.new("TextLabel")
+SpectateLabel.Size = UDim2.new(1, -78, 1, 0)
+SpectateLabel.Position = UDim2.new(0, 8, 0, 0)
+SpectateLabel.BackgroundTransparency = 1
+SpectateLabel.Font = Enum.Font.GothamMedium
+SpectateLabel.Text = "SPEC: OFF"
+SpectateLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+SpectateLabel.TextSize = 9
+SpectateLabel.TextTruncate = Enum.TextTruncate.AtEnd
+SpectateLabel.TextXAlignment = Enum.TextXAlignment.Left
+SpectateLabel.Parent = SpectateContainer
+spectateLabelRef = SpectateLabel
+
+-- Tombol Next (>)
+local NextBtn = Instance.new("TextButton")
+NextBtn.Size = UDim2.new(0, 20, 0, 18)
+NextBtn.Position = UDim2.new(1, -24, 0.5, -9)
+NextBtn.BackgroundColor3 = Color3.fromRGB(180, 40, 40)
+NextBtn.Font = Enum.Font.GothamBold
+NextBtn.Text = ">"
+NextBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+NextBtn.TextSize = 10
+NextBtn.Parent = SpectateContainer
+
+local NextCorner = Instance.new("UICorner")
+NextCorner.CornerRadius = UDim.new(0, 4)
+NextCorner.Parent = NextBtn
+
+-- Tombol Toggle/Aktifkan Spectate (Tengah antara prev & next)
+local ToggleSpecBtn = Instance.new("TextButton")
+ToggleSpecBtn.Size = UDim2.new(0, 24, 0, 18)
+ToggleSpecBtn.Position = UDim2.new(1, -50, 0.5, -9)
+ToggleSpecBtn.BackgroundColor3 = Color3.fromRGB(70, 70, 80)
+ToggleSpecBtn.Font = Enum.Font.GothamBold
+ToggleSpecBtn.Text = "👁️"
+ToggleSpecBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+ToggleSpecBtn.TextSize = 10
+ToggleSpecBtn.Parent = SpectateContainer
+
+local ToggleSpecCorner = Instance.new("UICorner")
+ToggleSpecCorner.CornerRadius = UDim.new(0, 4)
+ToggleSpecCorner.Parent = ToggleSpecBtn
+
+-- Tombol Prev (<)
+local PrevBtn = Instance.new("TextButton")
+PrevBtn.Size = UDim2.new(0, 20, 0, 18)
+PrevBtn.Position = UDim2.new(1, -72, 0.5, -9)
+PrevBtn.BackgroundColor3 = Color3.fromRGB(180, 40, 40)
+PrevBtn.Font = Enum.Font.GothamBold
+PrevBtn.Text = "<"
+PrevBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+PrevBtn.TextSize = 10
+PrevBtn.Parent = SpectateContainer
+
+local PrevCorner = Instance.new("UICorner")
+PrevCorner.CornerRadius = UDim.new(0, 4)
+PrevCorner.Parent = PrevBtn
+
+-- Event Handler untuk Tombol Spectate
+ToggleSpecBtn.MouseButton1Click:Connect(function()
+	spectatingActive = not spectatingActive
+	if spectatingActive then
+		ToggleSpecBtn.BackgroundColor3 = Color3.fromRGB(180, 40, 40)
+		spectatorIndex = 1
+		UpdateSpectate()
+		spectatorConnection = RunService.RenderStepped:Connect(function()
+			if spectatingActive and currentSpectatedPlayer and currentSpectatedPlayer.Character then
+				local hum = currentSpectatedPlayer.Character:FindFirstChildOfClass("Humanoid")
+				if hum then
+					camera.CameraSubject = hum
+				end
+			end
+		end)
+	else
+		ToggleSpecBtn.BackgroundColor3 = Color3.fromRGB(70, 70, 80)
+		UpdateSpectate()
+	end
+end)
+
+NextBtn.MouseButton1Click:Connect(function()
+	if spectatingActive then
+		spectatorIndex = spectatorIndex + 1
+		UpdateSpectate()
+	end
+end)
+
+PrevBtn.MouseButton1Click:Connect(function()
+	if spectatingActive then
+		spectatorIndex = spectatorIndex - 1
+		UpdateSpectate()
+	end
+end)
+
+-- 6. Tombol Refund (Memanggil AutoRefund via HttpGet + loadstring)
+local RefundBtn = Instance.new("TextButton")
+RefundBtn.Size = UDim2.new(1, 0, 0, 30)
+RefundBtn.BackgroundColor3 = Color3.fromRGB(45, 110, 160)
+RefundBtn.Font = Enum.Font.GothamBold
+RefundBtn.Text = "💸 REFUND"
+RefundBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+RefundBtn.TextSize = 10
+RefundBtn.Parent = ContentContainer
+
+local RefundCorner = Instance.new("UICorner")
+RefundCorner.CornerRadius = UDim.new(0, 5)
+RefundCorner.Parent = RefundBtn
+
+RefundBtn.MouseButton1Click:Connect(function()
+	if isRefunding then
+		return
+	end
+	isRefunding = true
+	RefundBtn.Text = "REFUNDING..."
+
+	task.spawn(function()
+		local ok, err = pcall(function()
+			local source = game:HttpGet(REFUND_SCRIPT_URL)
+			local fn = loadstring(source)
+			if type(fn) == "function" then
+				fn()
+			else
+				error("Invalid chunk")
+			end
+		end)
+
+		if ok then
+			RefundBtn.Text = "REFUND DONE"
+		else
+			warn("Refund script error: " .. tostring(err))
+			RefundBtn.Text = "REFUND ERR"
+		end
+
+		task.wait(2)
+		RefundBtn.Text = "💸 REFUND"
+		isRefunding = false
+	end)
+end)
+
+-- 7. Tombol Rejoin Server Manual
 local RejoinBtn = Instance.new("TextButton")
-RejoinBtn.Size = UDim2.new(1, 0, 0, 42)
+RejoinBtn.Size = UDim2.new(1, 0, 0, 30)
 RejoinBtn.BackgroundColor3 = Color3.fromRGB(180, 40, 40)
 RejoinBtn.Font = Enum.Font.GothamBold
 RejoinBtn.Text = "🔄 REJOIN SERVER"
 RejoinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-RejoinBtn.TextSize = 13
+RejoinBtn.TextSize = 10
 RejoinBtn.Parent = ContentContainer
 
 local RejoinCorner = Instance.new("UICorner")
-RejoinCorner.CornerRadius = UDim.new(0, 6)
+RejoinCorner.CornerRadius = UDim.new(0, 5)
 RejoinCorner.Parent = RejoinBtn
 
 RejoinBtn.MouseButton1Click:Connect(function()
-    RejoinBtn.Text = "REJOINING..."
-    if #Players:GetPlayers() <= 1 then
-        TeleportService:Teleport(game.PlaceId, p)
-    else
-        TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, p)
-    end
+	RejoinBtn.Text = "REJOINING..."
+	if #Players:GetPlayers() <= 1 then
+		TeleportService:Teleport(game.PlaceId, p)
+	else
+		TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, p)
+	end
 end)
 
--- Jalankan fungsi request matchmaking otomatis setelah di-execute dengan menunggu karakter siap
-TryRequestMatchmaking()
+-- Jalankan pengecekan target & request matchmaking otomatis setelah di-execute
+CheckCurrentPlayersForTarget()
+TryRequestMatchmaking() dijalankan otomatis pada kondisi tertentu (misalnya saat match selesai atau saat *server hop*), atau cukup ditekan manual saja?
