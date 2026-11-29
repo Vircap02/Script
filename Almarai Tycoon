@@ -1,0 +1,290 @@
+-- Layanan Roblox
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
+local VirtualUser = game:GetService("VirtualUser")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- Sistem Anti-AFK di Latar Belakang
+player.Idled:Connect(function()
+	VirtualUser:CaptureController()
+	VirtualUser:ClickButton2(Vector2.new())
+end)
+
+-- Membuat ScreenGui
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "AutoTycoonGuiAnimated"
+screenGui.ResetOnSpawn = false
+pcall(function() screenGui.Parent = CoreGui end)
+if not screenGui.Parent then screenGui.Parent = playerGui end
+
+-- Membuat Jendela Utama (Main Frame) dengan Sudut Lebih Halus
+local mainFrame = Instance.new("Frame")
+mainFrame.Size = UDim2.new(0, 290, 0, 430)
+mainFrame.Position = UDim2.new(0.5, -145, 0.5, -215)
+mainFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
+mainFrame.BorderSizePixel = 0
+mainFrame.Active = true
+mainFrame.Draggable = true
+mainFrame.Parent = screenGui
+
+local mainCorner = Instance.new("UICorner", mainFrame)
+mainCorner.CornerRadius = UDim.new(0, 14)
+
+-- Border / Stroke Utama dengan Warna Elegan
+local mainStroke = Instance.new("UIStroke", mainFrame)
+mainStroke.Color = Color3.fromRGB(55, 55, 75)
+mainStroke.Thickness = 1.5
+
+-- Gradien Latar Belakang Utama agar Terkesan Premium
+local mainGradient = Instance.new("UIGradient", mainFrame)
+mainGradient.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(20, 20, 28)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(10, 10, 14))
+})
+mainGradient.Rotation = 45
+
+-- Topbar
+local topBar = Instance.new("Frame", mainFrame)
+topBar.Size = UDim2.new(1, 0, 0, 42)
+topBar.BackgroundColor3 = Color3.fromRGB(24, 24, 34)
+topBar.BorderSizePixel = 0
+local topBarCorner = Instance.new("UICorner", topBar)
+topBarCorner.CornerRadius = UDim.new(0, 14)
+
+local topBarCover = Instance.new("Frame", topBar)
+topBarCover.Size = UDim2.new(1, 0, 0, 10)
+topBarCover.Position = UDim2.new(0, 0, 1, -10)
+topBarCover.BackgroundColor3 = Color3.fromRGB(24, 24, 34)
+topBarCover.BorderSizePixel = 0
+
+-- Judul GUI
+local titleLabel = Instance.new("TextLabel", topBar)
+titleLabel.Size = UDim2.new(1, -70, 1, 0)
+titleLabel.Position = UDim2.new(0, 16, 0, 0)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "⚡ ALMARAI v2.1"
+titleLabel.TextColor3 = Color3.fromRGB(240, 240, 255)
+titleLabel.TextSize = 14
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+-- Tombol Close & Minimize Modern
+local function styleButton(btn, text, color)
+	btn.Size = UDim2.new(0, 28, 0, 28)
+	btn.BackgroundColor3 = Color3.fromRGB(32, 32, 44)
+	btn.Text = text
+	btn.TextColor3 = color
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 13
+	local corner = Instance.new("UICorner", btn)
+	corner.CornerRadius = UDim.new(0, 8)
+	
+	btn.MouseEnter:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(50, 50, 70)}):Play()
+	end)
+	btn.MouseLeave:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(32, 32, 44)}):Play()
+	end)
+end
+
+local closeButton = Instance.new("TextButton", topBar)
+closeButton.Position = UDim2.new(1, -34, 0, 7)
+styleButton(closeButton, "×", Color3.fromRGB(255, 90, 90))
+
+local minimizeButton = Instance.new("TextButton", topBar)
+minimizeButton.Position = UDim2.new(1, -68, 0, 7)
+styleButton(minimizeButton, "–", Color3.fromRGB(200, 200, 220))
+
+-- Container Konten
+local contentFrame = Instance.new("ScrollingFrame", mainFrame)
+contentFrame.Size = UDim2.new(1, 0, 1, -45)
+contentFrame.Position = UDim2.new(0, 0, 0, 45)
+contentFrame.BackgroundTransparency = 1
+contentFrame.BorderSizePixel = 0
+contentFrame.CanvasSize = UDim2.new(0, 0, 0, 380)
+contentFrame.ScrollBarThickness = 3
+contentFrame.ScrollBarImageColor3 = Color3.fromRGB(90, 90, 120)
+
+-- Fungsi Pembuat Komponen yang Konsisten & Estetik
+local function createButton(parent, pos, text, defaultColor)
+	local btn = Instance.new("TextButton", parent)
+	btn.Size = UDim2.new(0, 258, 0, 40)
+	btn.Position = pos
+	btn.BackgroundColor3 = defaultColor
+	btn.Text = text
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 13
+	local corner = Instance.new("UICorner", btn)
+	corner.CornerRadius = UDim.new(0, 10)
+	
+	local stroke = Instance.new("UIStroke", btn)
+	stroke.Color = Color3.fromRGB(255, 255, 255)
+	stroke.Transparency = 0.8
+	stroke.Thickness = 1
+	return btn
+end
+
+local function createTextBox(parent, pos, placeholder, defaultText)
+	local box = Instance.new("TextBox", parent)
+	box.Size = UDim2.new(0, 258, 0, 40)
+	box.Position = pos
+	box.PlaceholderText = placeholder
+	box.Text = defaultText
+	box.BackgroundColor3 = Color3.fromRGB(22, 22, 32)
+	box.TextColor3 = Color3.fromRGB(240, 240, 255)
+	box.PlaceholderColor3 = Color3.fromRGB(120, 120, 150)
+	box.Font = Enum.Font.GothamMedium
+	box.TextSize = 13
+	local corner = Instance.new("UICorner", box)
+	corner.CornerRadius = UDim.new(0, 10)
+	local stroke = Instance.new("UIStroke", box)
+	stroke.Color = Color3.fromRGB(45, 45, 65)
+	stroke.Thickness = 1.2
+	return box
+end
+
+-- Elemen UI Disusun Lebih Rapi
+local toggleButton = createButton(contentFrame, UDim2.new(0.5, -129, 0, 14), "Auto Tycoon: OFF", Color3.fromRGB(195, 45, 65))
+local amountBox = createTextBox(contentFrame, UDim2.new(0.5, -129, 0, 66), "Jumlah Produk (ex: 50)", "50")
+local toggleSellButton = createButton(contentFrame, UDim2.new(0.5, -129, 0, 118), "Auto Sell (All Items): OFF", Color3.fromRGB(195, 45, 65))
+
+local speedBox = createTextBox(contentFrame, UDim2.new(0.5, -129, 0, 170), "WalkSpeed (ex: 50)", "")
+speedBox.Size = UDim2.new(0, 178, 0, 40)
+
+local applyButton = Instance.new("TextButton", contentFrame)
+applyButton.Size = UDim2.new(0, 72, 0, 40)
+applyButton.Position = UDim2.new(0.5, 57, 0, 170)
+applyButton.BackgroundColor3 = Color3.fromRGB(114, 9, 183)
+applyButton.Text = "Set"
+applyButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+applyButton.Font = Enum.Font.GothamBold
+applyButton.TextSize = 13
+local applyCorner = Instance.new("UICorner", applyButton)
+applyCorner.CornerRadius = UDim.new(0, 10)
+
+local applyStroke = Instance.new("UIStroke", applyButton)
+applyStroke.Color = Color3.fromRGB(255, 255, 255)
+applyStroke.Transparency = 0.7
+applyStroke.Thickness = 1
+
+-- Label Indikator Anti-AFK
+local antiAfkLabel = Instance.new("TextLabel", contentFrame)
+antiAfkLabel.Size = UDim2.new(0, 258, 0, 30)
+antiAfkLabel.Position = UDim2.new(0.5, -129, 0, 222)
+antiAfkLabel.BackgroundTransparency = 1
+antiAfkLabel.Text = "🛡️ Anti-AFK: Active (Background)"
+antiAfkLabel.TextColor3 = Color3.fromRGB(75, 210, 125)
+antiAfkLabel.TextSize = 11
+antiAfkLabel.Font = Enum.Font.GothamMedium
+
+-- LOGIKA SCRIPTS & STATUS
+local isRunningTycoon = false
+local isRunningSell = false
+
+local remotes = ReplicatedStorage:WaitForChild("Remotes", 5)
+local purchaseButtonRemote = remotes and remotes:WaitForChild("PurchaseButton", 5)
+local sellInventoryRemote = remotes and remotes:WaitForChild("SellInventoryItem", 5)
+
+-- Animasi Hover untuk Tombol Set Speed
+applyButton.MouseEnter:Connect(function()
+	TweenService:Create(applyButton, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(134, 29, 203)}):Play()
+end)
+applyButton.MouseLeave:Connect(function()
+	TweenService:Create(applyButton, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(114, 9, 183)}):Play()
+end)
+
+applyButton.MouseButton1Click:Connect(function()
+	local speed = tonumber(speedBox.Text)
+	if speed and player.Character and player.Character:FindFirstChild("Humanoid") then
+		player.Character.Humanoid.WalkSpeed = speed
+		TweenService:Create(applyButton, TweenInfo.new(0.1), {BackgroundColor3 = Color3.fromRGB(46, 196, 114)}):Play()
+		task.wait(0.2)
+		TweenService:Create(applyButton, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(114, 9, 183)}):Play()
+	end
+end)
+
+-- Loop Auto Tycoon
+task.spawn(function()
+	while true do
+		if isRunningTycoon and purchaseButtonRemote then
+			local tycoonPositions = Workspace:FindFirstChild("TycoonPositions")
+			if tycoonPositions then
+				for _, tycoonFolder in ipairs(tycoonPositions:GetChildren()) do
+					local tycoon = tycoonFolder:FindFirstChild("Tycoon")
+					if tycoon and tycoon:FindFirstChild("Buttons") then
+						for _, buttonModel in ipairs(tycoon.Buttons:GetChildren()) do
+							pcall(function()
+								purchaseButtonRemote:FireServer(buttonModel)
+							end)
+						end
+					end
+				end
+			end
+		end
+		task.wait(0.5)
+	end
+end)
+
+-- Loop Auto Sell Item
+task.spawn(function()
+	while true do
+		if isRunningSell and sellInventoryRemote then
+			local sellAmount = tonumber(amountBox.Text) or 50
+			local itemsToSell = {
+				"milk", "lemon", "wheat", "apple", 
+				"raspberry", "banana", "orange", 
+				"pomegranate", "mango", "pineapple", "chickenBreast", 
+				"honey", "cheese", "triangles", "creamy", "uhtStrawberry", 
+			}
+			for _, itemName in ipairs(itemsToSell) do
+				pcall(function()
+					sellInventoryRemote:InvokeServer(itemName, sellAmount)
+				end)
+			end
+		end
+		task.wait()
+	end
+end)
+
+-- Tombol On/Off Auto Tycoon dengan Animasi
+toggleButton.MouseButton1Click:Connect(function()
+	isRunningTycoon = not isRunningTycoon
+	toggleButton.Text = isRunningTycoon and "Auto Tycoon: ON" or "Auto Tycoon: OFF"
+	local targetColor = isRunningTycoon and Color3.fromRGB(46, 196, 114) or Color3.fromRGB(195, 45, 65)
+	TweenService:Create(toggleButton, TweenInfo.new(0.3, Enum.EasingStyle.Back), {BackgroundColor3 = targetColor}):Play()
+end)
+
+-- Tombol On/Off Auto Sell dengan Animasi
+toggleSellButton.MouseButton1Click:Connect(function()
+	isRunningSell = not isRunningSell
+	toggleSellButton.Text = isRunningSell and "Auto Sell (All Items): ON" or "Auto Sell (All Items): OFF"
+	local targetColor = isRunningSell and Color3.fromRGB(46, 196, 114) or Color3.fromRGB(195, 45, 65)
+	TweenService:Create(toggleSellButton, TweenInfo.new(0.3, Enum.EasingStyle.Back), {BackgroundColor3 = targetColor}):Play()
+end)
+
+-- Animasi Minimize & Close
+local isMinimized = false
+local tweenInfoMinimize = TweenInfo.new(0.3, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+
+minimizeButton.MouseButton1Click:Connect(function()
+	isMinimized = not isMinimized
+	contentFrame.Visible = not isMinimized
+	
+	local targetSize = isMinimized and UDim2.new(0, 290, 0, 42) or UDim2.new(0, 290, 0, 430)
+	TweenService:Create(mainFrame, tweenInfoMinimize, {Size = targetSize}):Play()
+	minimizeButton.Text = isMinimized and "+" or "–"
+end)
+
+closeButton.MouseButton1Click:Connect(function()
+	local shrinkTween = TweenService:Create(mainFrame, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.In), {Size = UDim2.new(0, 0, 0, 0)})
+	shrinkTween:Play()
+	shrinkTween.Completed:Connect(function()
+		screenGui:Destroy()
+	end)
+end)
