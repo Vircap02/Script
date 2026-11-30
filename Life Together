@@ -12,6 +12,8 @@ local COLLECT_TIMEOUT = 3.2 -- Batas tunggu maksimal per item agar respon server
 local PROP_COOLDOWN = 3.05 -- Jeda antar prop (dapat diatur langsung lewat TextBox di GUI)
 local AUTO_TRIGGER_PROMPTS = true
 local AUTO_BEGIN_HUNT = true
+local AUTO_CLAIM_INTERVAL = 2.0 -- Interval cek kondisi klaim saat Auto Claim aktif
+local UGC_ROTATION_SECONDS = 3600 -- Fallback interval rotasi UGC (detik) jika tidak ada timestamp game
 
 -- Filter anti bawah tanah / void
 local MIN_VALID_Y = -50
@@ -44,7 +46,7 @@ local UGC_THEMES = {
 }
 
 -- Fallback JSON data jika atribut Workspace belum terbaca
-local FALLBACK_HUNT_JSON = [[{"themes":{"RoyalBall":{"total":12,"props":{"1":"StepsScavengerCandle","3":"StepsScavengerEnvelope","2":"StepsScavengerCandle","5":"StepsScavengerEnvelope","4":"StepsScavengerEnvelope","7":"StepsScavengerFan","6":"StepsScavengerFan","9":"StepsScavengerIceSculpture","8":"StepsScavengerFan","12":"StepsScavengerMediumCake","11":"StepsScavengerMediumCake","10":"StepsScavengerIceSculpture"},"prop_types":{"StepsScavengerIceSculpture":{"total":2,"display_name":"Ice Sculpture"},"StepsScavengerEnvelope":{"total":3,"display_name":"Envelope"},"StepsScavengerFan":{"total":3,"display_name":"Fan"},"StepsScavengerMediumCake":{"total":2,"display_name":"Medium Cake"},"StepsScavengerCandle":{"total":2,"display_name":"Candle"}}},"PumpkinMagic":{"total":12,"props":{"1":"StepsScavengerFairyGodmotherHat","3":"StepsScavengerFairyGodmotherHat","2":"StepsScavengerFairyGodmotherHat","5":"StepsScavengerPumpkin","4":"StepsScavengerPumpkin","7":"StepsScavengerSlipper","6":"StepsScavengerPumpkin","9":"StepsScavengerSlipper","8":"StepsScavengerSlipper","12":"StepsScavengerWand","11":"StepsScavengerWand","10":"StepsScavengerWand"},"prop_types":{"StepsScavengerFairyGodmotherHat":{"total":3,"display_name":"Fairy Godmother Hat"},"StepsScavengerWand":{"total":3,"display_name":"Wand"},"StepsScavengerPumpkin":{"total":3,"display_name":"Pumpkin"},"StepsScavengerSlipper":{"total":3,"display_name":"Slipper"}}},"Midnight":{"total":12,"props":{"1":"StepsScavengerCandle","3":"StepsScavengerCandle","2":"StepsScavengerCandle","5":"StepsScavengerPumpkin","4":"StepsScavengerCandle","7":"StepsScavengerPumpkin","6":"StepsScavengerPumpkin","9":"StepsScavengerSlipper","8":"StepsScavengerPumpkin","12":"StepsScavengerSlipper","11":"StepsScavengerSlipper","10":"StepsScavengerSlipper"},"prop_types":{"StepsScavengerSlipper":{"total":4,"display_name":"Slipper"},"StepsScavengerCandle":{"total":4,"display_name":"Candle"},"StepsScavengerPumpkin":{"total":4,"display_name":"Pumpkin"}}},"Storybook":{"total":12,"props":{"1":"StepsScavengerBook","3":"StepsScavengerBook","2":"StepsScavengerBook","5":"StepsScavengerBookStand","4":"StepsScavengerBook","7":"StepsScavengerBookStand","6":"StepsScavengerBookStand","9":"StepsScavengerCandle","8":"StepsScavengerBookStand","12":"StepsScavengerCandle","11":"StepsScavengerCandle","10":"StepsScavengerCandle"},"prop_types":{"StepsScavengerBookStand":{"total":4,"display_name":"Book Stand"},"StepsScavengerCandle":{"total":4,"display_name":"Candle"},"StepsScavengerBook":{"total":4,"display_name":"Book"}}},"Spellcasting":{"total":12,"props":{"1":"StepsScavengerButterfly","3":"StepsScavengerButterfly","2":"StepsScavengerButterfly","5":"StepsScavengerFairyGodmotherHat","4":"StepsScavengerButterfly","7":"StepsScavengerFairyGodmotherHat","6":"StepsScavengerFairyGodmotherHat","9":"StepsScavengerWand","8":"StepsScavengerFairyGodmotherHat","12":"StepsScavengerWand","11":"StepsScavengerWand","10":"StepsScavengerWand"},"prop_types":{"StepsScavengerFairyGodmotherHat":{"total":4,"display_name":"Fairy Godmother Hat"},"StepsScavengerButterfly":{"total":4,"display_name":"Butterfly"},"StepsScavengerWand":{"total":4,"display_name":"Wand"}}},"PrincesQuest":{"total":12,"props":{"1":"StepsScavengerEnvelope","3":"StepsScavengerEnvelope","2":"StepsScavengerEnvelope","5":"StepsScavengerGlobe","4":"StepsScavengerGlobe","7":"StepsScavengerMallet","6":"StepsScavengerGlobe","9":"StepsScavengerMallet","8":"StepsScavengerMallet","12":"StepsScavengerTrollHammer","11":"StepsScavengerTrollHammer","10":"StepsScavengerTrollHammer"},"prop_types":{"StepsScavengerTrollHammer":{"total":3,"display_name":"Troll Hammer"},"StepsScavengerGlobe":{"total":3,"display_name":"Globe"},"StepsScavengerEnvelope":{"total":3,"display_name":"Envelope"},"StepsScavengerMallet":{"total":3,"display_name":"Mallet"}}},"SweetTreats":{"total":12,"props":{"1":"StepsScavengerLargeCake","3":"StepsScavengerLargeCake","2":"StepsScavengerLargeCake","5":"StepsScavengerMediumCake","4":"StepsScavengerLargeCake","7":"StepsScavengerMediumCake","6":"StepsScavengerMediumCake","9":"StepsScavengerSmallCake","8":"StepsScavengerMediumCake","12":"StepsScavengerSmallCake","11":"StepsScavengerSmallCake","10":"StepsScavengerSmallCake"},"prop_types":{"StepsScavengerMediumCake":{"total":4,"display_name":"Medium Cake"},"StepsScavengerSmallCake":{"total":4,"display_name":"Small Cake"},"StepsScavengerLargeCake":{"total":4,"display_name":"Large Cake"}}},"TrollTrouble":{"total":12,"props":{"1":"StepsScavengerBroom","3":"StepsScavengerBroom","2":"StepsScavengerBroom","5":"StepsScavengerMallet","4":"StepsScavengerBroom","7":"StepsScavengerMallet","6":"StepsScavengerMallet","9":"StepsScavengerTrollHammer","8":"StepsScavengerMallet","12":"StepsScavengerTrollHammer","11":"StepsScavengerTrollHammer","10":"StepsScavengerTrollHammer"},"prop_types":{"StepsScavengerBroom":{"total":4,"display_name":"Broom"},"StepsScavengerMallet":{"total":4,"display_name":"Mallet"},"StepsScavengerTrollHammer":{"total":4,"display_name":"Troll Hammer"}}},"StepsistersScheme":{"total":12,"props":{"1":"StepsScavengerEnvelope","3":"StepsScavengerEnvelope","2":"StepsScavengerEnvelope","5":"StepsScavengerFan","4":"StepsScavengerFan","7":"StepsScavengerHairPin","6":"StepsScavengerFan","9":"StepsScavengerHairPin","8":"StepsScavengerHairPin","12":"StepsScavengerSlipper","11":"StepsScavengerSlipper","10":"StepsScavengerSlipper"},"prop_types":{"StepsScavengerHairPin":{"total":3,"display_name":"Hair Pin"},"StepsScavengerFan":{"total":3,"display_name":"Fan"},"StepsScavengerEnvelope":{"total":3,"display_name":"Envelope"},"StepsScavengerSlipper":{"total":3,"display_name":"Slipper"}}},"WeddingDay":{"total":12,"props":{"1":"StepsScavengerEnvelope","3":"StepsScavengerEnvelope","2":"StepsScavengerEnvelope","5":"StepsScavengerHairPin","4":"StepsScavengerHairPin","7":"StepsScavengerPlant","6":"StepsScavengerHairPin","9":"StepsScavengerPlant","8":"StepsScavengerPlant","12":"StepsScavengerSmallCake","11":"StepsScavengerSmallCake","10":"StepsScavengerSmallCake"},"prop_types":{"StepsScavengerHairPin":{"total":3,"display_name":"Hair Pin"},"StepsScavengerPlant":{"total":3,"display_name":"Plant"},"StepsScavengerEnvelope":{"total":3,"display_name":"Envelope"},"StepsScavengerSmallCake":{"total":3,"display_name":"Small Cake"}}},"RoyalStudy":{"total":12,"props":{"1":"StepsScavengerBook","3":"StepsScavengerBook","2":"StepsScavengerBook","5":"StepsScavengerBookStand","4":"StepsScavengerBookStand","7":"StepsScavengerGlobe","6":"StepsScavengerBookStand","9":"StepsScavengerGlobe","8":"StepsScavengerGlobe","12":"StepsScavengerTelescope","11":"StepsScavengerTelescope","10":"StepsScavengerTelescope"},"prop_types":{"StepsScavengerBookStand":{"total":3,"display_name":"Book Stand"},"StepsScavengerTelescope":{"total":3,"display_name":"Telescope"},"StepsScavengerBook":{"total":3,"display_name":"Book"},"StepsScavengerGlobe":{"total":3,"display_name":"Globe"}}},"GettingReady":{"total":12,"props":{"1":"StepsScavengerFan","3":"StepsScavengerFan","2":"StepsScavengerFan","5":"StepsScavengerHairPin","4":"StepsScavengerFan","7":"StepsScavengerHairPin","6":"StepsScavengerHairPin","9":"StepsScavengerSlipper","8":"StepsScavengerHairPin","12":"StepsScavengerSlipper","11":"StepsScavengerSlipper","10":"StepsScavengerSlipper"},"prop_types":{"StepsScavengerFan":{"total":4,"display_name":"Fan"},"StepsScavengerHairPin":{"total":4,"display_name":"Hair Pin"},"StepsScavengerSlipper":{"total":4,"display_name":"Slipper"}}},"FrogPond":{"total":12,"props":{"1":"StepsScavengerButterfly","3":"StepsScavengerButterfly","2":"StepsScavengerButterfly","5":"StepsScavengerFrogPlush","4":"StepsScavengerButterfly","7":"StepsScavengerFrogPlush","6":"StepsScavengerFrogPlush","9":"StepsScavengerPlant","8":"StepsScavengerFrogPlush","12":"StepsScavengerPlant","11":"StepsScavengerPlant","10":"StepsScavengerPlant"},"prop_types":{"StepsScavengerPlant":{"total":4,"display_name":"Plant"},"StepsScavengerFrogPlush":{"total":4,"display_name":"Frog Plush"},"StepsScavengerButterfly":{"total":4,"display_name":"Butterfly"}}},"WitchsDen":{"total":12,"props":{"1":"StepsScavengerBook","3":"StepsScavengerBroom","2":"StepsScavengerBook","5":"StepsScavengerBroom","4":"StepsScavengerBroom","7":"StepsScavengerCandle","6":"StepsScavengerCandle","9":"StepsScavengerCauldron","8":"StepsScavengerCauldron","12":"StepsScavengerFortuneBall","11":"StepsScavengerFortuneBall","10":"StepsScavengerCauldron"},"prop_types":{"StepsScavengerBroom":{"total":3,"display_name":"Broom"},"StepsScavengerCandle":{"total":2,"display_name":"Candle"},"StepsScavengerBook":{"total":2,"display_name":"Book"},"StepsScavengerCauldron":{"total":3,"display_name":"Cauldron"},"StepsScavengerFortuneBall":{"total":2,"display_name":"Fortune Ball"}}}}}]]
+local FALLBACK_HUNT_JSON = [[{"themes":{"RoyalBall":{"total":12,"props":{"1":"StepsScavengerCandle","3":"StepsScavengerEnvelope","2":"StepsScavengerCandle","5":"StepsScavengerEnvelope","4":"StepsScavengerEnvelope","7":"StepsScavengerFan","6":"StepsScavengerFan","9":"StepsScavengerIceSculpture","8":"StepsScavengerFan","12":"StepsScavengerMediumCake","11":"StepsScavengerMediumCake","10":"StepsScavengerIceSculpture"},"prop_types":{"StepsScavengerIceSculpture":{"total":2,"display_name":"Ice Sculpture"},"StepsScavengerEnvelope":{"total":3,"display_name":"Envelope"},"StepsScavengerFan":{"total":3,"display_name":"Fan"},"StepsScavengerMediumCake":{"total":2,"display_name":"Medium Cake"},"StepsScavengerCandle":{"total":2,"display_name":"Candle"}}}},"PumpkinMagic":{"total":12,"props":{"1":"StepsScavengerFairyGodmotherHat","3":"StepsScavengerFairyGodmotherHat","2":"StepsScavengerFairyGodmotherHat","5":"StepsScavengerPumpkin","4":"StepsScavengerPumpkin","7":"StepsScavengerSlipper","6":"StepsScavengerPumpkin","9":"StepsScavengerSlipper","8":"StepsScavengerSlipper","12":"StepsScavengerWand","11":"StepsScavengerWand","10":"StepsScavengerWand"},"prop_types":{"StepsScavengerFairyGodmotherHat":{"total":3,"display_name":"Fairy Godmother Hat"},"StepsScavengerWand":{"total":3,"display_name":"Wand"},"StepsScavengerPumpkin":{"total":3,"display_name":"Pumpkin"},"StepsScavengerSlipper":{"total":3,"display_name":"Slipper"}}}},"Midnight":{"total":12,"props":{"1":"StepsScavengerCandle","3":"StepsScavengerCandle","2":"StepsScavengerCandle","5":"StepsScavengerPumpkin","4":"StepsScavengerCandle","7":"StepsScavengerPumpkin","6":"StepsScavengerPumpkin","9":"StepsScavengerSlipper","8":"StepsScavengerPumpkin","12":"StepsScavengerSlipper","11":"StepsScavengerSlipper","10":"StepsScavengerSlipper"},"prop_types":{"StepsScavengerSlipper":{"total":4,"display_name":"Slipper"},"StepsScavengerCandle":{"total":4,"display_name":"Candle"},"StepsScavengerPumpkin":{"total":4,"display_name":"Pumpkin"}}}},"Storybook":{"total":12,"props":{"1":"StepsScavengerBook","3":"StepsScavengerBook","2":"StepsScavengerBook","5":"StepsScavengerBookStand","4":"StepsScavengerBook","7":"StepsScavengerBookStand","6":"StepsScavengerBookStand","9":"StepsScavengerCandle","8":"StepsScavengerBookStand","12":"StepsScavengerCandle","11":"StepsScavengerCandle","10":"StepsScavengerCandle"},"prop_types":{"StepsScavengerBookStand":{"total":4,"display_name":"Book Stand"},"StepsScavengerCandle":{"total":4,"display_name":"Candle"},"StepsScavengerBook":{"total":4,"display_name":"Book"}}}},"Spellcasting":{"total":12,"props":{"1":"StepsScavengerButterfly","3":"StepsScavengerButterfly","2":"StepsScavengerButterfly","5":"StepsScavengerFairyGodmotherHat","4":"StepsScavengerButterfly","7":"StepsScavengerFairyGodmotherHat","6":"StepsScavengerFairyGodmotherHat","9":"StepsScavengerWand","8":"StepsScavengerFairyGodmotherHat","12":"StepsScavengerWand","11":"StepsScavengerWand","10":"StepsScavengerWand"},"prop_types":{"StepsScavengerFairyGodmotherHat":{"total":4,"display_name":"Fairy Godmother Hat"},"StepsScavengerButterfly":{"total":4,"display_name":"Butterfly"},"StepsScavengerWand":{"total":4,"display_name":"Wand"}}}},"PrincesQuest":{"total":12,"props":{"1":"StepsScavengerEnvelope","3":"StepsScavengerEnvelope","2":"StepsScavengerEnvelope","5":"StepsScavengerGlobe","4":"StepsScavengerGlobe","7":"StepsScavengerMallet","6":"StepsScavengerGlobe","9":"StepsScavengerMallet","8":"StepsScavengerMallet","12":"StepsScavengerTrollHammer","11":"StepsScavengerTrollHammer","10":"StepsScavengerTrollHammer"},"prop_types":{"StepsScavengerTrollHammer":{"total":3,"display_name":"Troll Hammer"},"StepsScavengerGlobe":{"total":3,"display_name":"Globe"},"StepsScavengerEnvelope":{"total":3,"display_name":"Envelope"},"StepsScavengerMallet":{"total":3,"display_name":"Mallet"}}}},"SweetTreats":{"total":12,"props":{"1":"StepsScavengerLargeCake","3":"StepsScavengerLargeCake","2":"StepsScavengerLargeCake","5":"StepsScavengerMediumCake","4":"StepsScavengerLargeCake","7":"StepsScavengerMediumCake","6":"StepsScavengerMediumCake","9":"StepsScavengerSmallCake","8":"StepsScavengerMediumCake","12":"StepsScavengerSmallCake","11":"StepsScavengerSmallCake","10":"StepsScavengerSmallCake"},"prop_types":{"StepsScavengerMediumCake":{"total":4,"display_name":"Medium Cake"},"StepsScavengerSmallCake":{"total":4,"display_name":"Small Cake"},"StepsScavengerLargeCake":{"total":4,"display_name":"Large Cake"}}}},"TrollTrouble":{"total":12,"props":{"1":"StepsScavengerBroom","3":"StepsScavengerBroom","2":"StepsScavengerBroom","5":"StepsScavengerMallet","4":"StepsScavengerBroom","7":"StepsScavengerMallet","6":"StepsScavengerMallet","9":"StepsScavengerTrollHammer","8":"StepsScavengerMallet","12":"StepsScavengerTrollHammer","11":"StepsScavengerTrollHammer","10":"StepsScavengerTrollHammer"},"prop_types":{"StepsScavengerBroom":{"total":4,"display_name":"Broom"},"StepsScavengerMallet":{"total":4,"display_name":"Mallet"},"StepsScavengerTrollHammer":{"total":4,"display_name":"Troll Hammer"}}}},"StepsistersScheme":{"total":12,"props":{"1":"StepsScavengerEnvelope","3":"StepsScavengerEnvelope","2":"StepsScavengerEnvelope","5":"StepsScavengerFan","4":"StepsScavengerFan","7":"StepsScavengerHairPin","6":"StepsScavengerFan","9":"StepsScavengerHairPin","8":"StepsScavengerHairPin","12":"StepsScavengerSlipper","11":"StepsScavengerSlipper","10":"StepsScavengerSlipper"},"prop_types":{"StepsScavengerHairPin":{"total":3,"display_name":"Hair Pin"},"StepsScavengerFan":{"total":3,"display_name":"Fan"},"StepsScavengerEnvelope":{"total":3,"display_name":"Envelope"},"StepsScavengerSlipper":{"total":3,"display_name":"Slipper"}}}},"WeddingDay":{"total":12,"props":{"1":"StepsScavengerEnvelope","3":"StepsScavengerEnvelope","2":"StepsScavengerEnvelope","5":"StepsScavengerHairPin","4":"StepsScavengerHairPin","7":"StepsScavengerPlant","6":"StepsScavengerHairPin","9":"StepsScavengerPlant","8":"StepsScavengerPlant","12":"StepsScavengerSmallCake","11":"StepsScavengerSmallCake","10":"StepsScavengerSmallCake"},"prop_types":{"StepsScavengerHairPin":{"total":3,"display_name":"Hair Pin"},"StepsScavengerPlant":{"total":3,"display_name":"Plant"},"StepsScavengerEnvelope":{"total":3,"display_name":"Envelope"},"StepsScavengerSmallCake":{"total":3,"display_name":"Small Cake"}}}},"RoyalStudy":{"total":12,"props":{"1":"StepsScavengerBook","3":"StepsScavengerBook","2":"StepsScavengerBook","5":"StepsScavengerBookStand","4":"StepsScavengerBookStand","7":"StepsScavengerGlobe","6":"StepsScavengerBookStand","9":"StepsScavengerGlobe","8":"StepsScavengerGlobe","12":"StepsScavengerTelescope","11":"StepsScavengerTelescope","10":"StepsScavengerTelescope"},"prop_types":{"StepsScavengerBookStand":{"total":3,"display_name":"Book Stand"},"StepsScavengerTelescope":{"total":3,"display_name":"Telescope"},"StepsScavengerBook":{"total":3,"display_name":"Book"},"StepsScavengerGlobe":{"total":3,"display_name":"Globe"}}}},"GettingReady":{"total":12,"props":{"1":"StepsScavengerFan","3":"StepsScavengerFan","2":"StepsScavengerFan","5":"StepsScavengerHairPin","4":"StepsScavengerFan","7":"StepsScavengerHairPin","6":"StepsScavengerHairPin","9":"StepsScavengerSlipper","8":"StepsScavengerHairPin","12":"StepsScavengerSlipper","11":"StepsScavengerSlipper","10":"StepsScavengerSlipper"},"prop_types":{"StepsScavengerFan":{"total":4,"display_name":"Fan"},"StepsScavengerHairPin":{"total":4,"display_name":"Hair Pin"},"StepsScavengerSlipper":{"total":4,"display_name":"Slipper"}}}},"FrogPond":{"total":12,"props":{"1":"StepsScavengerButterfly","3":"StepsScavengerButterfly","2":"StepsScavengerButterfly","5":"StepsScavengerFrogPlush","4":"StepsScavengerButterfly","7":"StepsScavengerFrogPlush","6":"StepsScavengerFrogPlush","9":"StepsScavengerPlant","8":"StepsScavengerFrogPlush","12":"StepsScavengerPlant","11":"StepsScavengerPlant","10":"StepsScavengerPlant"},"prop_types":{"StepsScavengerPlant":{"total":4,"display_name":"Plant"},"StepsScavengerFrogPlush":{"total":4,"display_name":"Frog Plush"},"StepsScavengerButterfly":{"total":4,"display_name":"Butterfly"}}}},"WitchsDen":{"total":12,"props":{"1":"StepsScavengerBook","3":"StepsScavengerBroom","2":"StepsScavengerBook","5":"StepsScavengerBroom","4":"StepsScavengerBroom","7":"StepsScavengerCandle","6":"StepsScavengerCandle","9":"StepsScavengerCauldron","8":"StepsScavengerCauldron","12":"StepsScavengerFortuneBall","11":"StepsScavengerFortuneBall","10":"StepsScavengerCauldron"},"prop_types":{"StepsScavengerBroom":{"total":3,"display_name":"Broom"},"StepsScavengerCandle":{"total":2,"display_name":"Candle"},"StepsScavengerBook":{"total":2,"display_name":"Book"},"StepsScavengerCauldron":{"total":3,"display_name":"Cauldron"},"StepsScavengerFortuneBall":{"total":2,"display_name":"Fortune Ball"}}}}}}}]]
 
 local ALL_SCAVENGER_PARTS = {
 	"StepsScavengerFortuneBall",
@@ -80,6 +82,39 @@ end
 
 local cachedHuntData = nil
 local lastCollectTick = 0
+local lastClaimAttemptTick = 0
+local huntStartedClock = {} -- [assetId] = os.clock()
+
+-- State countdown menit & detik untuk label UI yang cuma menampilkan hari/jam
+local ugcCountdownAnchor = {
+	sourceText = nil,
+	targetClock = nil,
+}
+
+local HARI_ID = {
+	[1] = "Min",
+	[2] = "Sen",
+	[3] = "Sel",
+	[4] = "Rab",
+	[5] = "Kam",
+	[6] = "Jum",
+	[7] = "Sab",
+}
+
+local BULAN_ID = {
+	[1] = "Jan",
+	[2] = "Feb",
+	[3] = "Mar",
+	[4] = "Apr",
+	[5] = "Mei",
+	[6] = "Jun",
+	[7] = "Jul",
+	[8] = "Agu",
+	[9] = "Sep",
+	[10] = "Okt",
+	[11] = "Nov",
+	[12] = "Des",
+}
 
 local function getHuntData()
 	local attr = Workspace:GetAttribute("StepsScavengerHuntData")
@@ -113,10 +148,302 @@ local function getQuestClient()
 	end)
 end
 
+local function getStepsInfo()
+	return safeRequire(function()
+		return require(ReplicatedStorage.Modules.Game.BrandIntegrations.Steps.StepsInfo)
+	end)
+end
+
 local function getCoreData()
 	return safeRequire(function()
 		return require(ReplicatedStorage.Modules.Core.Data)
 	end)
+end
+
+local function parseTimeTextToSeconds(rawText)
+	if typeof(rawText) ~= "string" or rawText == "" then
+		return nil, false
+	end
+
+	-- Format HH:MM:SS
+	local h, m, s = string.match(rawText, "(%d+):(%d+):(%d+)")
+	if h and m and s then
+		return (tonumber(h) or 0) * 3600 + (tonumber(m) or 0) * 60 + (tonumber(s) or 0), true
+	end
+
+	-- Format MM:SS
+	local mm, ss = string.match(rawText, "(%d+):(%d+)")
+	if mm and ss then
+		return (tonumber(mm) or 0) * 60 + (tonumber(ss) or 0), true
+	end
+
+	-- Format teks bahasa Indonesia / Inggris: "Dalam 3 hari 13 jam", "IN 3D 13H", dll.
+	local lower = string.lower(rawText)
+	local totalSec = 0
+	local hasExactMinSec = false
+	local matchedAny = false
+
+	local days = string.match(lower, "(%d+)%s*hari") or string.match(lower, "(%d+)%s*days?") or string.match(lower, "(%d+)%s*d%f[%A]")
+	if days then
+		totalSec += (tonumber(days) or 0) * 86400
+		matchedAny = true
+	end
+
+	local hours = string.match(lower, "(%d+)%s*jam") or string.match(lower, "(%d+)%s*hours?") or string.match(lower, "(%d+)%s*hrs?") or string.match(lower, "(%d+)%s*h%f[%A]")
+	if hours then
+		totalSec += (tonumber(hours) or 0) * 3600
+		matchedAny = true
+	end
+
+	local mins = string.match(lower, "(%d+)%s*menit") or string.match(lower, "(%d+)%s*mins?") or string.match(lower, "(%d+)%s*minutes?") or string.match(lower, "(%d+)%s*m%f[%A]")
+	if mins then
+		totalSec += (tonumber(mins) or 0) * 60
+		hasExactMinSec = true
+		matchedAny = true
+	end
+
+	local secs = string.match(lower, "(%d+)%s*detik") or string.match(lower, "(%d+)%s*secs?") or string.match(lower, "(%d+)%s*seconds?") or string.match(lower, "(%d+)%s*s%f[%A]")
+	if secs then
+		totalSec += (tonumber(secs) or 0)
+		hasExactMinSec = true
+		matchedAny = true
+	end
+
+	if matchedAny then
+		return totalSec, hasExactMinSec
+	end
+
+	return nil, false
+end
+
+local function findUgcCountdownLabel()
+	local ok, result = pcall(function()
+		local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		local phone = pg and pg:FindFirstChild("Phone")
+		local steps = phone and phone:FindFirstChild("Steps")
+		if not steps then
+			return nil
+		end
+
+		local exactFound = steps
+			:WaitForChild("MasterFrame", 0.2)
+			:WaitForChild("Holder", 0.2)
+			:WaitForChild("HolderStepsTrackMission", 0.2)
+			:WaitForChild("StepsMainScreenListLayout", 0.2)
+			:WaitForChild("StepsMainWeeklyQuestHolder", 0.2)
+			:WaitForChild("StepsTrackWeeklyQuest", 0.2)
+			:FindFirstChild("StepsTrackFoundLabel")
+
+		local pSec = exactFound and exactFound:IsA("TextLabel") and parseTimeTextToSeconds(exactFound.Text)
+		if pSec ~= nil then
+			return exactFound
+		end
+
+		for _, desc in ipairs(steps:GetDescendants()) do
+			if desc:IsA("TextLabel") and desc.Visible and typeof(desc.Text) == "string" then
+				local sec = parseTimeTextToSeconds(desc.Text)
+				if sec ~= nil then
+					return desc
+				end
+			end
+		end
+
+		return exactFound
+	end)
+
+	if ok and typeof(result) == "Instance" and result:IsA("TextLabel") then
+		return result
+	end
+	return nil
+end
+
+local function formatTargetHariTanggal(remainingSeconds)
+	local targetUnix = os.time() + math.max(0, math.floor(tonumber(remainingSeconds) or 0))
+	local dt = os.date("*t", targetUnix)
+	if typeof(dt) == "table" then
+		local hariName = HARI_ID[dt.wday] or ""
+		local bulanName = BULAN_ID[dt.month] or tostring(dt.month)
+		return string.format("%s/%d %s", hariName, dt.day, bulanName)
+	end
+	return os.date("%a/%d %b", targetUnix)
+end
+
+local function formatCountdownDhms(seconds)
+	local sec = math.max(0, math.floor(tonumber(seconds) or 0))
+	local days = math.floor(sec / 86400)
+	local hours = math.floor((sec % 86400) / 3600)
+	local mins = math.floor((sec % 3600) / 60)
+	local remSec = sec % 60
+	return string.format("%02d:%02d:%02d:%02d", days, hours, mins, remSec)
+end
+
+local function normalizeTargetSeconds(rawVal)
+	local val = tonumber(rawVal)
+	if not val or val <= 0 then
+		return nil
+	end
+	if val > 1e8 then
+		local diff = val - os.time()
+		if diff > 0 and diff < 86400 * 30 then
+			return diff
+		end
+		return 0
+	end
+	if val < 86400 * 30 then
+		return val
+	end
+	return nil
+end
+
+local function getNextUgcRemainingSeconds()
+	local trackLbl = findUgcCountdownLabel()
+	if trackLbl and trackLbl.Parent and typeof(trackLbl.Text) == "string" then
+		local parsedSec, hasExactMinSec = parseTimeTextToSeconds(trackLbl.Text)
+		if parsedSec ~= nil then
+			if hasExactMinSec then
+				ugcCountdownAnchor.sourceText = trackLbl.Text
+				ugcCountdownAnchor.targetClock = os.clock() + parsedSec
+				return parsedSec, "UI_EXACT", trackLbl.Text
+			else
+				if ugcCountdownAnchor.sourceText ~= trackLbl.Text or not ugcCountdownAnchor.targetClock then
+					ugcCountdownAnchor.sourceText = trackLbl.Text
+					ugcCountdownAnchor.targetClock = os.clock() + parsedSec
+				end
+				local rem = math.max(0, ugcCountdownAnchor.targetClock - os.clock())
+				return rem, "UI_TICK", trackLbl.Text
+			end
+		end
+	end
+
+	local attrKeys = {
+		"StepsNextUgcTime",
+		"StepsNextUgcTimestamp",
+		"NextUgcTime",
+		"NextUgcTimestamp",
+		"NextUgcReset",
+		"NextUgcRemaining",
+		"StepsUgcNextTime",
+	}
+	for _, key in ipairs(attrKeys) do
+		local rem = normalizeTargetSeconds(Workspace:GetAttribute(key))
+		if rem ~= nil then
+			return rem, "LIVE", nil
+		end
+	end
+
+	local huntData = getHuntData()
+	if typeof(huntData) == "table" then
+		local dataKeys = {
+			"next_ugc_time",
+			"next_ugc_timestamp",
+			"next_reset",
+			"next_rotation",
+			"next_ugc_remaining",
+			"reset_at",
+		}
+		for _, key in ipairs(dataKeys) do
+			local rem = normalizeTargetSeconds(huntData[key])
+			if rem ~= nil then
+				return rem, "LIVE", nil
+			end
+		end
+	end
+
+	local stepsInfo = getStepsInfo()
+	if typeof(stepsInfo) == "table" then
+		for _, fnName in ipairs({ "get_next_ugc_time", "get_next_reset_time", "get_ugc_rotation_info" }) do
+			if typeof(stepsInfo[fnName]) == "function" then
+				local ok, res = pcall(stepsInfo[fnName])
+				if ok and res ~= nil then
+					if typeof(res) == "table" then
+						for _, k in ipairs({ "next_ugc_time", "next_timestamp", "reset_time", "remaining" }) do
+							local rem = normalizeTargetSeconds(res[k])
+							if rem ~= nil then
+								return rem, "LIVE", nil
+							end
+						end
+					else
+						local rem = normalizeTargetSeconds(res)
+						if rem ~= nil then
+							return rem, "LIVE", nil
+						end
+					end
+				end
+			end
+		end
+	end
+
+	local rot = math.max(10, tonumber(UGC_ROTATION_SECONDS) or 3600)
+	local nowSec = os.time()
+	local remCycle = rot - (nowSec % rot)
+	return remCycle, "CYCLE", nil
+end
+
+local function getHuntRecord(assetId)
+	if not assetId then
+		return nil
+	end
+	local questClient = getQuestClient()
+	if questClient and typeof(questClient.get_hunt) == "function" then
+		local ok, rec = pcall(questClient.get_hunt, assetId)
+		if ok and typeof(rec) == "table" then
+			return rec
+		end
+	end
+	local dataMod = getCoreData()
+	local hunts = dataMod and dataMod.steps_activation and dataMod.steps_activation.scavenger_hunts
+	local rec = hunts and hunts[tostring(assetId)]
+	if typeof(rec) == "table" then
+		return rec
+	end
+	return nil
+end
+
+local function getHuntElapsedSeconds(assetId)
+	if not assetId then
+		return 0
+	end
+
+	local rec = getHuntRecord(assetId)
+	if typeof(rec) == "table" then
+		local candidateKeys = {
+			"started_at",
+			"start_time",
+			"began_at",
+			"begin_time",
+			"hunt_started_at",
+			"hunt_start_time",
+			"start_timestamp",
+			"started_timestamp",
+			"timestamp",
+		}
+		for _, key in ipairs(candidateKeys) do
+			local val = tonumber(rec[key])
+			if val and val > 0 then
+				if val > 1e8 then
+					local elapsed = os.time() - val
+					if elapsed >= 0 and elapsed < 86400 * 7 then
+						return elapsed
+					end
+				else
+					local clockDiff = os.clock() - val
+					if clockDiff >= 0 and clockDiff < 86400 then
+						return clockDiff
+					end
+					if val < 86400 then
+						return val
+					end
+				end
+			end
+		end
+	end
+
+	local startedAt = huntStartedClock[assetId]
+	if startedAt then
+		return math.max(0, os.clock() - startedAt)
+	end
+
+	return 0
 end
 
 local function getCollectedCountForUgc(assetId)
@@ -136,7 +463,7 @@ local function getCollectedCountForUgc(assetId)
 	local hunt = hunts and hunts[tostring(assetId)]
 	if hunt and typeof(hunt.collected_ids) == "table" then
 		local n = 0
-		for k, v in pairs(hunt.collected_ids) do
+		for _, v in pairs(hunt.collected_ids) do
 			if v == true then
 				n += 1
 			end
@@ -166,9 +493,24 @@ local function getCollectedSetForUgc(assetId)
 	return collected
 end
 
+local function getThemeTotal(themeId)
+	if not themeId then
+		return 12
+	end
+	local huntData = getHuntData()
+	local themeObj = huntData and huntData.themes and huntData.themes[themeId]
+	if themeObj and tonumber(themeObj.total) then
+		return tonumber(themeObj.total)
+	end
+	return 12
+end
+
 local function ensureHuntBegun(ugcEntry)
 	if not AUTO_BEGIN_HUNT or not ugcEntry or not ugcEntry.asset_id then
 		return
+	end
+	if not huntStartedClock[ugcEntry.asset_id] then
+		huntStartedClock[ugcEntry.asset_id] = os.clock()
 	end
 	local questClient = getQuestClient()
 	if questClient and typeof(questClient.is_hunt_begun) == "function" and typeof(questClient.begin_hunt) == "function" then
@@ -177,6 +519,79 @@ local function ensureHuntBegun(ugcEntry)
 			pcall(questClient.begin_hunt, ugcEntry.asset_id, "scavenger_tp")
 		end
 	end
+end
+
+local function getMinClaimSeconds()
+	local stepsInfo = getStepsInfo()
+	if stepsInfo and typeof(stepsInfo.get_hunt_settings) == "function" then
+		local ok, settings = pcall(stepsInfo.get_hunt_settings)
+		if ok and typeof(settings) == "table" and tonumber(settings.min_hunt_seconds_before_claim) then
+			return tonumber(settings.min_hunt_seconds_before_claim)
+		end
+	end
+	return 180
+end
+
+local function isUgcReadyToClaim(ugcEntry)
+	if not ugcEntry or not ugcEntry.asset_id then
+		return false, "Pilih UGC"
+	end
+
+	local questClient = getQuestClient()
+	if questClient and typeof(questClient.is_owned) == "function" then
+		local okOwned, owned = pcall(questClient.is_owned, ugcEntry.asset_id)
+		if okOwned and owned then
+			return false, "Sudah Owned"
+		end
+	end
+
+	local foundCount = getCollectedCountForUgc(ugcEntry.asset_id)
+	local totalNeeded = getThemeTotal(ugcEntry.theme_id)
+	local completedByCount = foundCount >= totalNeeded
+
+	local statusClaim = false
+	local huntRec = getHuntRecord(ugcEntry.asset_id)
+	if typeof(huntRec) == "table" and huntRec.completed == true then
+		statusClaim = true
+	end
+
+	if not (completedByCount or statusClaim) then
+		return false, string.format("Prop %d/%d", foundCount, totalNeeded)
+	end
+
+	local minClaimSec = getMinClaimSeconds()
+	local elapsed = getHuntElapsedSeconds(ugcEntry.asset_id)
+	if elapsed < minClaimSec then
+		return false, string.format("Tunggu %.0fs", math.ceil(minClaimSec - elapsed))
+	end
+
+	return true, "Siap Klaim"
+end
+
+local function attemptAutoClaimForUgc(ugcEntry)
+	local ready, reason = isUgcReadyToClaim(ugcEntry)
+	if not ready then
+		return false, reason
+	end
+
+	if os.clock() - lastClaimAttemptTick < AUTO_CLAIM_INTERVAL then
+		return false, reason
+	end
+	lastClaimAttemptTick = os.clock()
+
+	local questClient = getQuestClient()
+	if questClient then
+		if typeof(questClient.open_hunt) == "function" then
+			pcall(questClient.open_hunt, ugcEntry.asset_id)
+		elseif typeof(questClient.open_steps_app) == "function" then
+			pcall(questClient.open_steps_app, "claim")
+		end
+		if typeof(questClient.on_claim_reward) == "function" then
+			pcall(questClient.on_claim_reward)
+		end
+	end
+
+	return true, "Buka UI Klaim"
 end
 
 local function getThemeFilter(ugcEntry)
@@ -225,6 +640,7 @@ end
 local Minimized = false
 local EspEnabled = false
 local HidePlayersEnabled = false
+local AutoClaimEnabled = false
 local SelectedUgcIndex = 1 -- 1 = SEMUA TEMA, 2..15 = UGC 1..14
 local ActiveMode = nil -- nil | "SINGLE" | "ALL"
 local ActivePartName = nil
@@ -232,13 +648,29 @@ local ActiveIndex = nil
 local LoopToken = 0
 local espEntries = {}
 local espConn = nil
+local autoClaimConn = nil
+local nextUgcTimerConn = nil
+local trackLabelConn = nil
+local hookedTrackLabel = nil
 local attachedParent = nil
 
--- Penyimpanan state asli untuk fitur Hide Players
-local hiddenPartStates = {} -- [BasePart] = { Transparency, LocalTransparencyModifier, CastShadow }
-local hiddenDecalStates = {} -- [Decal] = Transparency
-local hiddenGuiStates = {} -- [BillboardGui/SurfaceGui] = Enabled
+local hiddenPartStates = {}
+local hiddenDecalStates = {}
+local hiddenGuiStates = {}
 local playerHookConns = {}
+
+local TitleLabel = nil
+local NextUgcTimerLabel = nil
+local MainFrame = nil
+local BodyFrame = nil
+
+local TOP_BAR_HEIGHT = 24
+local THEME_BAR_HEIGHT = 20
+local DELAY_BAR_HEIGHT = 20
+local CLAIM_BAR_HEIGHT = 20
+local NEXT_UGC_BAR_HEIGHT = 18
+local BOTTOM_BAR_HEIGHT = 22
+local FULL_WIDTH = 232
 
 local function getActiveUgc()
 	return UGC_THEMES[SelectedUgcIndex] or UGC_THEMES[1]
@@ -247,6 +679,81 @@ end
 local function getActivePartsList()
 	local parts, setMap, remMap = getThemeFilter(getActiveUgc())
 	return parts, setMap, remMap
+end
+
+local function calcFrameHeight(visiblePropCount)
+	local rows = math.max(1, math.ceil(visiblePropCount / 2))
+	local topSection = 4 + THEME_BAR_HEIGHT + 3 + DELAY_BAR_HEIGHT + 3 + CLAIM_BAR_HEIGHT + 3 + NEXT_UGC_BAR_HEIGHT + 8
+	local gridSection = (rows * 23) - 3
+	local gapBeforeBottom = 10
+	local bottomSection = BOTTOM_BAR_HEIGHT + 8
+	return TOP_BAR_HEIGHT + topSection + gridSection + gapBeforeBottom + bottomSection
+end
+
+local function syncFrameSize()
+	if not MainFrame or not BodyFrame then
+		return
+	end
+	if Minimized then
+		MainFrame.Size = UDim2.new(0, FULL_WIDTH, 0, TOP_BAR_HEIGHT)
+		return
+	end
+	local ugc = getActiveUgc()
+	local _, allowedSet, remMap = getActivePartsList()
+	local visibleCount = 0
+	for _, partName in ipairs(ALL_SCAVENGER_PARTS) do
+		if not ugc.theme_id then
+			visibleCount += 1
+		else
+			local rem = remMap and (remMap[partName] or 0) or 0
+			if allowedSet[partName] and rem > 0 then
+				visibleCount += 1
+			end
+		end
+	end
+	MainFrame.Size = UDim2.new(0, FULL_WIDTH, 0, calcFrameHeight(visibleCount))
+end
+
+local function updateNextUgcTimerLabel()
+	if not NextUgcTimerLabel or not NextUgcTimerLabel.Parent then
+		return
+	end
+	local remSec = getNextUgcRemainingSeconds()
+	local tglStr = formatTargetHariTanggal(remSec)
+	local dhmsStr = formatCountdownDhms(remSec)
+	NextUgcTimerLabel.Text = string.format("(%s) (%s)", tglStr, dhmsStr)
+end
+
+local function bindTrackLabelListener()
+	local lbl = findUgcCountdownLabel()
+	if lbl and lbl ~= hookedTrackLabel then
+		if trackLabelConn then
+			trackLabelConn:Disconnect()
+			trackLabelConn = nil
+		end
+		hookedTrackLabel = lbl
+		trackLabelConn = lbl:GetPropertyChangedSignal("Text"):Connect(function()
+			updateNextUgcTimerLabel()
+		end)
+	end
+end
+
+local function startNextUgcTimerLoop()
+	if nextUgcTimerConn then
+		nextUgcTimerConn:Disconnect()
+		nextUgcTimerConn = nil
+	end
+	bindTrackLabelListener()
+	updateNextUgcTimerLabel()
+	local acc = 0
+	nextUgcTimerConn = RunService.Heartbeat:Connect(function(dt)
+		acc += dt
+		if acc >= 0.25 then
+			acc = 0
+			bindTrackLabelListener()
+			updateNextUgcTimerLabel()
+		end
+	end)
 end
 
 local function applyHideToInstance(desc)
@@ -370,6 +877,45 @@ local function setHidePlayersEnabled(enabled)
 		end))
 	else
 		restoreHiddenPlayers()
+	end
+end
+
+local function setAutoClaimEnabled(enabled)
+	AutoClaimEnabled = enabled
+	if autoClaimConn then
+		autoClaimConn:Disconnect()
+		autoClaimConn = nil
+	end
+
+	if AutoClaimEnabled then
+		local elapsed = 0
+		autoClaimConn = RunService.Heartbeat:Connect(function(dt)
+			if not AutoClaimEnabled then
+				return
+			end
+			elapsed += dt
+			if elapsed >= 0.5 then
+				elapsed = 0
+				local ugc = getActiveUgc()
+				local ready, statusText = isUgcReadyToClaim(ugc)
+				local didClaim, infoText = attemptAutoClaimForUgc(ugc)
+
+				if TitleLabel and TitleLabel.Parent and ActiveMode == nil then
+					if didClaim then
+						TitleLabel.Text = "AutoClaim: " .. infoText
+					elseif ugc and ugc.asset_id then
+						TitleLabel.Text = string.format("[%s] %s", ugc.short, statusText)
+					end
+				end
+
+				if not ready and string.find(statusText, "Tunggu", 1, true) then
+					local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+					if hrp then
+						hrp.AssemblyLinearVelocity = Vector3.zero
+					end
+				end
+			end
+		end)
 	end
 end
 
@@ -873,13 +1419,6 @@ local function attachGuiToParent(gui)
 	return nil
 end
 
-local TOP_BAR_HEIGHT = 24
-local THEME_BAR_HEIGHT = 20
-local DELAY_BAR_HEIGHT = 20
-local FULL_WIDTH = 232
-local GRID_ROWS = math.ceil(#ALL_SCAVENGER_PARTS / 2)
-local FULL_HEIGHT = TOP_BAR_HEIGHT + THEME_BAR_HEIGHT + DELAY_BAR_HEIGHT + 8 + (GRID_ROWS * 22) + 28
-
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "ScavengerTpGui"
 ScreenGui.ResetOnSpawn = false
@@ -887,9 +1426,9 @@ ScreenGui.IgnoreGuiInset = true
 ScreenGui.DisplayOrder = 999999
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
-local MainFrame = Instance.new("Frame")
+MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
-MainFrame.Size = UDim2.new(0, FULL_WIDTH, 0, FULL_HEIGHT)
+MainFrame.Size = UDim2.new(0, FULL_WIDTH, 0, calcFrameHeight(#ALL_SCAVENGER_PARTS))
 MainFrame.Position = UDim2.new(0.05, 0, 0.14, 0)
 MainFrame.BackgroundColor3 = Color3.fromRGB(14, 21, 38)
 MainFrame.BorderSizePixel = 0
@@ -917,7 +1456,7 @@ local TopCorner = Instance.new("UICorner")
 TopCorner.CornerRadius = UDim.new(0, 7)
 TopCorner.Parent = TopBar
 
-local TitleLabel = Instance.new("TextLabel")
+TitleLabel = Instance.new("TextLabel")
 TitleLabel.Size = UDim2.new(1, -46, 1, 0)
 TitleLabel.Position = UDim2.new(0, 8, 0, 0)
 TitleLabel.BackgroundTransparency = 1
@@ -961,7 +1500,7 @@ local CloseCorner = Instance.new("UICorner")
 CloseCorner.CornerRadius = UDim.new(0, 4)
 CloseCorner.Parent = CloseBtn
 
-local BodyFrame = Instance.new("Frame")
+BodyFrame = Instance.new("Frame")
 BodyFrame.Name = "BodyFrame"
 BodyFrame.Size = UDim2.new(1, 0, 1, -TOP_BAR_HEIGHT)
 BodyFrame.Position = UDim2.new(0, 0, 0, TOP_BAR_HEIGHT)
@@ -1055,10 +1594,85 @@ DelayBox.FocusLost:Connect(function()
 	applyDelayText(DelayBox.Text)
 end)
 
+local ClaimBar = Instance.new("Frame")
+ClaimBar.Name = "ClaimBar"
+ClaimBar.Size = UDim2.new(1, -10, 0, CLAIM_BAR_HEIGHT)
+ClaimBar.Position = UDim2.new(0, 5, 0, 4 + THEME_BAR_HEIGHT + DELAY_BAR_HEIGHT + 6)
+ClaimBar.BackgroundTransparency = 1
+ClaimBar.Parent = BodyFrame
+
+local AutoClaimToggleBtn = Instance.new("TextButton")
+AutoClaimToggleBtn.Name = "AutoClaimToggleBtn"
+AutoClaimToggleBtn.Size = UDim2.new(0.52, -2, 1, 0)
+AutoClaimToggleBtn.Position = UDim2.new(0, 0, 0, 0)
+AutoClaimToggleBtn.BackgroundColor3 = Color3.fromRGB(26, 44, 76)
+AutoClaimToggleBtn.TextColor3 = Color3.fromRGB(232, 238, 250)
+AutoClaimToggleBtn.Text = "AutoClaim: OFF"
+AutoClaimToggleBtn.TextSize = 9
+AutoClaimToggleBtn.Font = Enum.Font.GothamBold
+AutoClaimToggleBtn.BorderSizePixel = 0
+AutoClaimToggleBtn.Parent = ClaimBar
+
+do
+	local ac = Instance.new("UICorner")
+	ac.CornerRadius = UDim.new(0, 4)
+	ac.Parent = AutoClaimToggleBtn
+end
+
+local ManualClaimBtn = Instance.new("TextButton")
+ManualClaimBtn.Name = "ManualClaimBtn"
+ManualClaimBtn.Size = UDim2.new(0.48, -2, 1, 0)
+ManualClaimBtn.Position = UDim2.new(0.52, 2, 0, 0)
+ManualClaimBtn.BackgroundColor3 = Color3.fromRGB(36, 94, 168)
+ManualClaimBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+ManualClaimBtn.Text = "Klaim Sekarang"
+ManualClaimBtn.TextSize = 9
+ManualClaimBtn.Font = Enum.Font.GothamBold
+ManualClaimBtn.BorderSizePixel = 0
+ManualClaimBtn.Parent = ClaimBar
+
+do
+	local mc = Instance.new("UICorner")
+	mc.CornerRadius = UDim.new(0, 4)
+	mc.Parent = ManualClaimBtn
+end
+
+local NextUgcBar = Instance.new("Frame")
+NextUgcBar.Name = "NextUgcBar"
+NextUgcBar.Size = UDim2.new(1, -10, 0, NEXT_UGC_BAR_HEIGHT)
+NextUgcBar.Position = UDim2.new(0, 5, 0, 4 + THEME_BAR_HEIGHT + DELAY_BAR_HEIGHT + CLAIM_BAR_HEIGHT + 9)
+NextUgcBar.BackgroundColor3 = Color3.fromRGB(16, 26, 48)
+NextUgcBar.BorderSizePixel = 0
+NextUgcBar.Parent = BodyFrame
+
+do
+	local nc = Instance.new("UICorner")
+	nc.CornerRadius = UDim.new(0, 4)
+	nc.Parent = NextUgcBar
+	local ns = Instance.new("UIStroke")
+	ns.Color = Color3.fromRGB(38, 64, 114)
+	ns.Thickness = 0.8
+	ns.Parent = NextUgcBar
+end
+
+NextUgcTimerLabel = Instance.new("TextLabel")
+NextUgcTimerLabel.Name = "NextUgcTimerLabel"
+NextUgcTimerLabel.Size = UDim2.new(1, -10, 1, 0)
+NextUgcTimerLabel.Position = UDim2.new(0, 5, 0, 0)
+NextUgcTimerLabel.BackgroundTransparency = 1
+NextUgcTimerLabel.Text = "(---/-- ---) (00:00:00:00)"
+NextUgcTimerLabel.TextColor3 = Color3.fromRGB(125, 211, 252)
+NextUgcTimerLabel.TextSize = 9
+NextUgcTimerLabel.Font = Enum.Font.GothamBold
+NextUgcTimerLabel.TextXAlignment = Enum.TextXAlignment.Center
+NextUgcTimerLabel.Parent = NextUgcBar
+
+local TOP_CONTROLS_OFFSET = 4 + THEME_BAR_HEIGHT + 3 + DELAY_BAR_HEIGHT + 3 + CLAIM_BAR_HEIGHT + 3 + NEXT_UGC_BAR_HEIGHT + 8
+
 local GridHolder = Instance.new("Frame")
 GridHolder.Name = "GridHolder"
-GridHolder.Size = UDim2.new(1, -10, 1, -(THEME_BAR_HEIGHT + DELAY_BAR_HEIGHT + 37))
-GridHolder.Position = UDim2.new(0, 5, 0, THEME_BAR_HEIGHT + DELAY_BAR_HEIGHT + 10)
+GridHolder.Size = UDim2.new(1, -10, 1, -(TOP_CONTROLS_OFFSET + BOTTOM_BAR_HEIGHT + 16))
+GridHolder.Position = UDim2.new(0, 5, 0, TOP_CONTROLS_OFFSET)
 GridHolder.BackgroundTransparency = 1
 GridHolder.Parent = BodyFrame
 
@@ -1066,13 +1680,12 @@ local GridLayout = Instance.new("UIGridLayout")
 GridLayout.SortOrder = Enum.SortOrder.LayoutOrder
 GridLayout.FillDirection = Enum.FillDirection.Horizontal
 GridLayout.FillDirectionMaxCells = 2
-GridLayout.CellPadding = UDim2.new(0, 4, 0, 2)
+GridLayout.CellPadding = UDim2.new(0, 4, 0, 3)
 GridLayout.CellSize = UDim2.new(0.5, -2, 0, 20)
 GridLayout.Parent = GridHolder
 
 local buttonsByOrder = {}
 local BASE_BTN_COLOR = Color3.fromRGB(21, 33, 60)
-local DISABLED_BTN_COLOR = Color3.fromRGB(15, 20, 32)
 local ACTIVE_BTN_COLOR = Color3.fromRGB(36, 128, 235)
 local ALL_BTN_COLOR = Color3.fromRGB(29, 108, 214)
 local ALL_ACTIVE_COLOR = Color3.fromRGB(48, 152, 255)
@@ -1080,6 +1693,8 @@ local ESP_OFF_COLOR = Color3.fromRGB(26, 44, 76)
 local ESP_ON_COLOR = Color3.fromRGB(34, 153, 84)
 local HIDE_OFF_COLOR = Color3.fromRGB(26, 44, 76)
 local HIDE_ON_COLOR = Color3.fromRGB(180, 95, 24)
+local CLAIM_OFF_COLOR = Color3.fromRGB(26, 44, 76)
+local CLAIM_ON_COLOR = Color3.fromRGB(28, 148, 110)
 
 local espBtn = nil
 local hidePlrBtn = nil
@@ -1093,33 +1708,38 @@ local function refreshThemeUi()
 	end
 
 	local _, allowedSet, remMap = getActivePartsList()
+
 	for idx, partName in ipairs(ALL_SCAVENGER_PARTS) do
 		local btn = buttonsByOrder[idx]
 		if btn then
 			local shortName = string.gsub(partName, "^StepsScavenger", "")
 			local isAllowed = allowedSet[partName] == true
-			local isSelected = (ActiveMode == "SINGLE" and ActiveIndex == idx)
+			local remCount = (remMap and remMap[partName]) or 0
+			local shouldShow = (ugc.theme_id == nil) or (isAllowed and remCount > 0)
 
-			if remMap and isAllowed then
-				local remCount = remMap[partName] or 0
-				btn.Text = string.format("%d. %s (%d)", idx, shortName, remCount)
-			else
-				btn.Text = string.format("%d. %s", idx, shortName)
-			end
+			btn.Visible = shouldShow
+			btn.Active = shouldShow
 
-			btn.Active = isAllowed
-			if isSelected then
-				btn.BackgroundColor3 = ACTIVE_BTN_COLOR
-				btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-			elseif not isAllowed then
-				btn.BackgroundColor3 = DISABLED_BTN_COLOR
-				btn.TextColor3 = Color3.fromRGB(95, 108, 132)
-			else
-				btn.BackgroundColor3 = BASE_BTN_COLOR
-				btn.TextColor3 = Color3.fromRGB(232, 238, 250)
+			if shouldShow then
+				if remMap and isAllowed then
+					btn.Text = string.format("%d. %s (%d)", idx, shortName, remCount)
+				else
+					btn.Text = string.format("%d. %s", idx, shortName)
+				end
+
+				local isSelected = (ActiveMode == "SINGLE" and ActiveIndex == idx)
+				if isSelected then
+					btn.BackgroundColor3 = ACTIVE_BTN_COLOR
+					btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+				else
+					btn.BackgroundColor3 = BASE_BTN_COLOR
+					btn.TextColor3 = Color3.fromRGB(232, 238, 250)
+				end
 			end
 		end
 	end
+
+	syncFrameSize()
 end
 
 local function refreshButtonHighlights()
@@ -1140,7 +1760,25 @@ local function refreshButtonHighlights()
 		hidePlrBtn.BackgroundColor3 = HidePlayersEnabled and HIDE_ON_COLOR or HIDE_OFF_COLOR
 		hidePlrBtn.Text = HidePlayersEnabled and "Hide: ON" or "Hide: OFF"
 	end
+
+	if AutoClaimToggleBtn then
+		AutoClaimToggleBtn.BackgroundColor3 = AutoClaimEnabled and CLAIM_ON_COLOR or CLAIM_OFF_COLOR
+		AutoClaimToggleBtn.Text = AutoClaimEnabled and "AutoClaim: ON" or "AutoClaim: OFF"
+	end
 end
+
+AutoClaimToggleBtn.MouseButton1Click:Connect(function()
+	setAutoClaimEnabled(not AutoClaimEnabled)
+	refreshButtonHighlights()
+end)
+
+ManualClaimBtn.MouseButton1Click:Connect(function()
+	local ugc = getActiveUgc()
+	local didClaim, infoText = attemptAutoClaimForUgc(ugc)
+	if TitleLabel and TitleLabel.Parent then
+		TitleLabel.Text = didClaim and ("Klaim: " .. infoText) or ("Belum Klaim: " .. infoText)
+	end
+end)
 
 local function stopLoop()
 	ActiveMode = nil
@@ -1154,10 +1792,11 @@ local function stopLoop()
 end
 
 local function startSingleLoop(idx, partName, shortName)
-	local _, allowedSet = getActivePartsList()
-	if not allowedSet[partName] then
+	local _, allowedSet, remMap = getActivePartsList()
+	local remCount = (remMap and remMap[partName]) or 1
+	if not allowedSet[partName] or remCount <= 0 then
 		if TitleLabel and TitleLabel.Parent then
-			TitleLabel.Text = shortName .. " bukan prop tema ini"
+			TitleLabel.Text = shortName .. " tidak diperlukan"
 		end
 		return
 	end
@@ -1208,6 +1847,9 @@ local function startSingleLoop(idx, partName, shortName)
 						end
 					end)
 					refreshThemeUi()
+					if AutoClaimEnabled then
+						attemptAutoClaimForUgc(getActiveUgc())
+					end
 				end
 			end
 		end
@@ -1258,6 +1900,9 @@ local function startAllLoop()
 						end
 					end)
 					refreshThemeUi()
+					if AutoClaimEnabled then
+						attemptAutoClaimForUgc(getActiveUgc())
+					end
 				end
 			end
 			if isValid() then
@@ -1318,8 +1963,8 @@ end
 
 local BottomBar = Instance.new("Frame")
 BottomBar.Name = "BottomBar"
-BottomBar.Size = UDim2.new(1, -10, 0, 22)
-BottomBar.Position = UDim2.new(0, 5, 1, -27)
+BottomBar.Size = UDim2.new(1, -10, 0, BOTTOM_BAR_HEIGHT)
+BottomBar.Position = UDim2.new(0, 5, 1, -(BOTTOM_BAR_HEIGHT + 6))
 BottomBar.BackgroundTransparency = 1
 BottomBar.Parent = BodyFrame
 
@@ -1367,13 +2012,22 @@ MinBtn.MouseButton1Click:Connect(function()
 	Minimized = not Minimized
 	BodyFrame.Visible = not Minimized
 	MinBtn.Text = Minimized and "+" or "-"
-	MainFrame.Size = Minimized and UDim2.new(0, FULL_WIDTH, 0, TOP_BAR_HEIGHT) or UDim2.new(0, FULL_WIDTH, 0, FULL_HEIGHT)
+	syncFrameSize()
 end)
 
 CloseBtn.MouseButton1Click:Connect(function()
 	stopLoop()
+	setAutoClaimEnabled(false)
 	setEspEnabled(false)
 	setHidePlayersEnabled(false)
+	if nextUgcTimerConn then
+		nextUgcTimerConn:Disconnect()
+		nextUgcTimerConn = nil
+	end
+	if trackLabelConn then
+		trackLabelConn:Disconnect()
+		trackLabelConn = nil
+	end
 	ScreenGui:Destroy()
 end)
 
@@ -1410,4 +2064,5 @@ do
 end
 
 refreshButtonHighlights()
+startNextUgcTimerLoop()
 attachGuiToParent(ScreenGui)
