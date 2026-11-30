@@ -13,6 +13,7 @@ local PROP_COOLDOWN = 3.05 -- Jeda antar prop (dapat diatur langsung lewat TextB
 local AUTO_TRIGGER_PROMPTS = true
 local AUTO_BEGIN_HUNT = true
 local AUTO_CLAIM_INTERVAL = 2.0 -- Interval cek kondisi klaim saat Auto Claim aktif
+local AUTO_UGC_INTERVAL = 2.5 -- Interval rotasi / evaluasi UGC otomatis
 local UGC_ROTATION_SECONDS = 3600 -- Fallback interval rotasi UGC (detik) jika tidak ada timestamp game
 
 -- Filter anti bawah tanah / void
@@ -80,12 +81,18 @@ for _, name in ipairs(ALL_SCAVENGER_PARTS) do
 	ALL_SCAVENGER_SET[name] = true
 end
 
+-- Skala ukuran GUI: Kecil -> Sedang -> Penuh
+local GUI_SIZE_SCALES = {
+	{ id = "SMALL", short = "Kecil", icon = "K", scale = 0.78 },
+	{ id = "MEDIUM", short = "Sedang", icon = "S", scale = 1.0 },
+	{ id = "FULL", short = "Penuh", icon = "P", scale = 1.15 },
+}
+
 local cachedHuntData = nil
 local lastCollectTick = 0
 local lastClaimAttemptTick = 0
 local huntStartedClock = {} -- [assetId] = os.clock()
 
--- State countdown menit & detik untuk label UI yang cuma menampilkan hari/jam
 local ugcCountdownAnchor = {
 	sourceText = nil,
 	targetClock = nil,
@@ -201,6 +208,20 @@ local function isUgcSoldOut(assetId)
 	local stock = getUgcStockInfo(assetId)
 	if typeof(stock) == "table" and stock.available ~= nil and tonumber(stock.available) <= 0 then
 		return true
+	end
+	return false
+end
+
+local function isUgcOwned(assetId)
+	if not assetId then
+		return false
+	end
+	local questClient = getQuestClient()
+	if questClient and typeof(questClient.is_owned) == "function" then
+		local okOwned, owned = pcall(questClient.is_owned, assetId)
+		if okOwned and owned == true then
+			return true
+		end
 	end
 	return false
 end
@@ -664,12 +685,8 @@ local function isUgcReadyToClaim(ugcEntry)
 		return false, "Pilih UGC"
 	end
 
-	local questClient = getQuestClient()
-	if questClient and typeof(questClient.is_owned) == "function" then
-		local okOwned, owned = pcall(questClient.is_owned, ugcEntry.asset_id)
-		if okOwned and owned then
-			return false, "Sudah Owned"
-		end
+	if isUgcOwned(ugcEntry.asset_id) then
+		return false, "Sudah Owned"
 	end
 
 	if isUgcSoldOut(ugcEntry.asset_id) then
@@ -775,10 +792,42 @@ local function getThemeFilter(ugcEntry)
 	return orderedParts, allowedSet, remainingByType
 end
 
+local function pickBestAutoUgcIndex()
+	local bestReadyIdx = nil
+	local bestProgressIdx = nil
+	local lowestRemaining = math.huge
+
+	for idx = 2, #UGC_THEMES do
+		local entry = UGC_THEMES[idx]
+		if entry and entry.asset_id then
+			local owned = isUgcOwned(entry.asset_id)
+			local soldOut = isUgcSoldOut(entry.asset_id)
+			if not owned and not soldOut then
+				local ready = isUgcReadyToClaim(entry)
+				if ready and not bestReadyIdx then
+					bestReadyIdx = idx
+				end
+
+				local foundCount = getCollectedCountForUgc(entry.asset_id)
+				local totalNeeded = getThemeTotal(entry.theme_id)
+				local remCount = math.max(0, totalNeeded - foundCount)
+				if remCount < lowestRemaining then
+					lowestRemaining = remCount
+					bestProgressIdx = idx
+				end
+			end
+		end
+	end
+
+	return bestReadyIdx or bestProgressIdx
+end
+
 local Minimized = false
+local ScaleModeIndex = 2 -- 1 = Kecil, 2 = Sedang, 3 = Penuh
 local EspEnabled = false
 local HidePlayersEnabled = false
 local AutoClaimEnabled = false
+local AutoUgcEnabled = false
 local SelectedUgcIndex = 1 -- 1 = SEMUA TEMA, 2..15 = UGC 1..14
 local ActiveMode = nil -- nil | "SINGLE" | "ALL"
 local ActivePartName = nil
@@ -787,6 +836,7 @@ local LoopToken = 0
 local espEntries = {}
 local espConn = nil
 local autoClaimConn = nil
+local autoUgcConn = nil
 local nextUgcTimerConn = nil
 local trackLabelConn = nil
 local stockAttrConn = nil
@@ -802,14 +852,21 @@ local TitleLabel = nil
 local NextUgcTimerLabel = nil
 local MainFrame = nil
 local BodyFrame = nil
+local SizeModeBtn = nil
+local GuiScaleObj = nil
+local AutoUgcToggleBtn = nil
 
-local TOP_BAR_HEIGHT = 24
-local THEME_BAR_HEIGHT = 20
-local DELAY_BAR_HEIGHT = 20
-local CLAIM_BAR_HEIGHT = 20
-local NEXT_UGC_BAR_HEIGHT = 20
-local BOTTOM_BAR_HEIGHT = 22
-local FULL_WIDTH = 256
+local TOP_BAR_HEIGHT = 26
+local THEME_BAR_HEIGHT = 22
+local DELAY_BAR_HEIGHT = 22
+local CLAIM_BAR_HEIGHT = 22
+local NEXT_UGC_BAR_HEIGHT = 22
+local BOTTOM_BAR_HEIGHT = 24
+local BASE_FULL_WIDTH = 256
+
+local function getScaleMode()
+	return GUI_SIZE_SCALES[ScaleModeIndex] or GUI_SIZE_SCALES[2]
+end
 
 local function getActiveUgc()
 	return UGC_THEMES[SelectedUgcIndex] or UGC_THEMES[1]
@@ -820,10 +877,10 @@ local function getActivePartsList()
 	return parts, setMap, remMap
 end
 
-local function calcFrameHeight(visiblePropCount)
+local function calcBaseHeight(visiblePropCount)
 	local rows = math.max(1, math.ceil(visiblePropCount / 2))
 	local topSection = 4 + THEME_BAR_HEIGHT + 3 + DELAY_BAR_HEIGHT + 3 + CLAIM_BAR_HEIGHT + 3 + NEXT_UGC_BAR_HEIGHT + 8
-	local gridSection = (rows * 23) - 3
+	local gridSection = (rows * 25) - 3
 	local gapBeforeBottom = 10
 	local bottomSection = BOTTOM_BAR_HEIGHT + 8
 	return TOP_BAR_HEIGHT + topSection + gridSection + gapBeforeBottom + bottomSection
@@ -833,8 +890,15 @@ local function syncFrameSize()
 	if not MainFrame or not BodyFrame then
 		return
 	end
+	local mode = getScaleMode()
+	if GuiScaleObj then
+		GuiScaleObj.Scale = mode.scale
+	end
+	if SizeModeBtn then
+		SizeModeBtn.Text = mode.icon
+	end
 	if Minimized then
-		MainFrame.Size = UDim2.new(0, FULL_WIDTH, 0, TOP_BAR_HEIGHT)
+		MainFrame.Size = UDim2.new(0, BASE_FULL_WIDTH, 0, TOP_BAR_HEIGHT)
 		return
 	end
 	local ugc = getActiveUgc()
@@ -850,7 +914,15 @@ local function syncFrameSize()
 			end
 		end
 	end
-	MainFrame.Size = UDim2.new(0, FULL_WIDTH, 0, calcFrameHeight(visibleCount))
+	MainFrame.Size = UDim2.new(0, BASE_FULL_WIDTH, 0, calcBaseHeight(visibleCount))
+end
+
+local function cycleScaleMode()
+	ScaleModeIndex += 1
+	if ScaleModeIndex > #GUI_SIZE_SCALES then
+		ScaleModeIndex = 1
+	end
+	syncFrameSize()
 end
 
 local function updateNextUgcTimerLabel()
@@ -1588,12 +1660,16 @@ ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
 MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
-MainFrame.Size = UDim2.new(0, FULL_WIDTH, 0, calcFrameHeight(#ALL_SCAVENGER_PARTS))
+MainFrame.Size = UDim2.new(0, BASE_FULL_WIDTH, 0, calcBaseHeight(#ALL_SCAVENGER_PARTS))
 MainFrame.Position = UDim2.new(0.05, 0, 0.14, 0)
 MainFrame.BackgroundColor3 = Color3.fromRGB(14, 21, 38)
 MainFrame.BorderSizePixel = 0
 MainFrame.Active = true
 MainFrame.Parent = ScreenGui
+
+GuiScaleObj = Instance.new("UIScale")
+GuiScaleObj.Scale = getScaleMode().scale
+GuiScaleObj.Parent = MainFrame
 
 local MainCorner = Instance.new("UICorner")
 MainCorner.CornerRadius = UDim.new(0, 7)
@@ -1617,7 +1693,7 @@ TopCorner.CornerRadius = UDim.new(0, 7)
 TopCorner.Parent = TopBar
 
 TitleLabel = Instance.new("TextLabel")
-TitleLabel.Size = UDim2.new(1, -46, 1, 0)
+TitleLabel.Size = UDim2.new(1, -66, 1, 0)
 TitleLabel.Position = UDim2.new(0, 8, 0, 0)
 TitleLabel.BackgroundTransparency = 1
 TitleLabel.Text = "Scavenger TP"
@@ -1628,10 +1704,28 @@ TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 TitleLabel.TextTruncate = Enum.TextTruncate.AtEnd
 TitleLabel.Parent = TopBar
 
+SizeModeBtn = Instance.new("TextButton")
+SizeModeBtn.Name = "SizeModeBtn"
+SizeModeBtn.Size = UDim2.new(0, 18, 0, 18)
+SizeModeBtn.Position = UDim2.new(1, -59, 0.5, -9)
+SizeModeBtn.BackgroundColor3 = Color3.fromRGB(34, 58, 102)
+SizeModeBtn.Text = getScaleMode().icon
+SizeModeBtn.TextColor3 = Color3.fromRGB(147, 197, 253)
+SizeModeBtn.TextSize = 10
+SizeModeBtn.Font = Enum.Font.GothamBold
+SizeModeBtn.BorderSizePixel = 0
+SizeModeBtn.Parent = TopBar
+
+do
+	local smc = Instance.new("UICorner")
+	smc.CornerRadius = UDim.new(0, 4)
+	smc.Parent = SizeModeBtn
+end
+
 local MinBtn = Instance.new("TextButton")
 MinBtn.Name = "MinimizeBtn"
 MinBtn.Size = UDim2.new(0, 18, 0, 18)
-MinBtn.Position = UDim2.new(1, -40, 0.5, -9)
+MinBtn.Position = UDim2.new(1, -39, 0.5, -9)
 MinBtn.BackgroundColor3 = Color3.fromRGB(30, 46, 82)
 MinBtn.Text = "-"
 MinBtn.TextColor3 = Color3.fromRGB(226, 234, 248)
@@ -1647,7 +1741,7 @@ MinCorner.Parent = MinBtn
 local CloseBtn = Instance.new("TextButton")
 CloseBtn.Name = "CloseBtn"
 CloseBtn.Size = UDim2.new(0, 18, 0, 18)
-CloseBtn.Position = UDim2.new(1, -20, 0.5, -9)
+CloseBtn.Position = UDim2.new(1, -19, 0.5, -9)
 CloseBtn.BackgroundColor3 = Color3.fromRGB(120, 34, 48)
 CloseBtn.Text = "X"
 CloseBtn.TextColor3 = Color3.fromRGB(255, 240, 242)
@@ -1658,6 +1752,7 @@ CloseBtn.Parent = TopBar
 
 local CloseCorner = Instance.new("UICorner")
 CloseCorner.CornerRadius = UDim.new(0, 4)
+CloseBtn.Parent = TopBar
 CloseCorner.Parent = CloseBtn
 
 BodyFrame = Instance.new("Frame")
@@ -1763,12 +1858,12 @@ ClaimBar.Parent = BodyFrame
 
 local AutoClaimToggleBtn = Instance.new("TextButton")
 AutoClaimToggleBtn.Name = "AutoClaimToggleBtn"
-AutoClaimToggleBtn.Size = UDim2.new(0.52, -2, 1, 0)
+AutoClaimToggleBtn.Size = UDim2.new(0.35, -2, 1, 0)
 AutoClaimToggleBtn.Position = UDim2.new(0, 0, 0, 0)
 AutoClaimToggleBtn.BackgroundColor3 = Color3.fromRGB(26, 44, 76)
 AutoClaimToggleBtn.TextColor3 = Color3.fromRGB(232, 238, 250)
-AutoClaimToggleBtn.Text = "AutoClaim: OFF"
-AutoClaimToggleBtn.TextSize = 9
+AutoClaimToggleBtn.Text = "Claim: OFF"
+AutoClaimToggleBtn.TextSize = 8.5
 AutoClaimToggleBtn.Font = Enum.Font.GothamBold
 AutoClaimToggleBtn.BorderSizePixel = 0
 AutoClaimToggleBtn.Parent = ClaimBar
@@ -1779,14 +1874,32 @@ do
 	ac.Parent = AutoClaimToggleBtn
 end
 
+AutoUgcToggleBtn = Instance.new("TextButton")
+AutoUgcToggleBtn.Name = "AutoUgcToggleBtn"
+AutoUgcToggleBtn.Size = UDim2.new(0.33, -2, 1, 0)
+AutoUgcToggleBtn.Position = UDim2.new(0.35, 1, 0, 0)
+AutoUgcToggleBtn.BackgroundColor3 = Color3.fromRGB(26, 44, 76)
+AutoUgcToggleBtn.TextColor3 = Color3.fromRGB(232, 238, 250)
+AutoUgcToggleBtn.Text = "AutoUGC: OFF"
+AutoUgcToggleBtn.TextSize = 8.5
+AutoUgcToggleBtn.Font = Enum.Font.GothamBold
+AutoUgcToggleBtn.BorderSizePixel = 0
+AutoUgcToggleBtn.Parent = ClaimBar
+
+do
+	local uc = Instance.new("UICorner")
+	uc.CornerRadius = UDim.new(0, 4)
+	uc.Parent = AutoUgcToggleBtn
+end
+
 local ManualClaimBtn = Instance.new("TextButton")
 ManualClaimBtn.Name = "ManualClaimBtn"
-ManualClaimBtn.Size = UDim2.new(0.48, -2, 1, 0)
-ManualClaimBtn.Position = UDim2.new(0.52, 2, 0, 0)
+ManualClaimBtn.Size = UDim2.new(0.32, -2, 1, 0)
+ManualClaimBtn.Position = UDim2.new(0.68, 2, 0, 0)
 ManualClaimBtn.BackgroundColor3 = Color3.fromRGB(36, 94, 168)
 ManualClaimBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-ManualClaimBtn.Text = "Klaim Sekarang"
-ManualClaimBtn.TextSize = 9
+ManualClaimBtn.Text = "Klaim"
+ManualClaimBtn.TextSize = 8.5
 ManualClaimBtn.Font = Enum.Font.GothamBold
 ManualClaimBtn.BorderSizePixel = 0
 ManualClaimBtn.Parent = ClaimBar
@@ -1822,7 +1935,7 @@ NextUgcTimerLabel.Position = UDim2.new(0, 3, 0, 0)
 NextUgcTimerLabel.BackgroundTransparency = 1
 NextUgcTimerLabel.Text = "(Senin, 30 November 2026) (00:00:00:00)"
 NextUgcTimerLabel.TextColor3 = Color3.fromRGB(125, 211, 252)
-NextUgcTimerLabel.TextSize = 8.2
+NextUgcTimerLabel.TextSize = 8.4
 NextUgcTimerLabel.Font = Enum.Font.GothamBold
 NextUgcTimerLabel.TextXAlignment = Enum.TextXAlignment.Center
 NextUgcTimerLabel.TextTruncate = Enum.TextTruncate.AtEnd
@@ -1842,7 +1955,7 @@ GridLayout.SortOrder = Enum.SortOrder.LayoutOrder
 GridLayout.FillDirection = Enum.FillDirection.Horizontal
 GridLayout.FillDirectionMaxCells = 2
 GridLayout.CellPadding = UDim2.new(0, 4, 0, 3)
-GridLayout.CellSize = UDim2.new(0.5, -2, 0, 20)
+GridLayout.CellSize = UDim2.new(0.5, -2, 0, 22)
 GridLayout.Parent = GridHolder
 
 local buttonsByOrder = {}
@@ -1856,6 +1969,8 @@ local HIDE_OFF_COLOR = Color3.fromRGB(26, 44, 76)
 local HIDE_ON_COLOR = Color3.fromRGB(180, 95, 24)
 local CLAIM_OFF_COLOR = Color3.fromRGB(26, 44, 76)
 local CLAIM_ON_COLOR = Color3.fromRGB(28, 148, 110)
+local AUTO_UGC_OFF_COLOR = Color3.fromRGB(26, 44, 76)
+local AUTO_UGC_ON_COLOR = Color3.fromRGB(79, 70, 229)
 
 local espBtn = nil
 local hidePlrBtn = nil
@@ -1924,13 +2039,148 @@ local function refreshButtonHighlights()
 
 	if AutoClaimToggleBtn then
 		AutoClaimToggleBtn.BackgroundColor3 = AutoClaimEnabled and CLAIM_ON_COLOR or CLAIM_OFF_COLOR
-		AutoClaimToggleBtn.Text = AutoClaimEnabled and "AutoClaim: ON" or "AutoClaim: OFF"
+		AutoClaimToggleBtn.Text = AutoClaimEnabled and "Claim: ON" or "Claim: OFF"
 	end
+
+	if AutoUgcToggleBtn then
+		AutoUgcToggleBtn.BackgroundColor3 = AutoUgcEnabled and AUTO_UGC_ON_COLOR or AUTO_UGC_OFF_COLOR
+		AutoUgcToggleBtn.Text = AutoUgcEnabled and "AutoUGC: ON" or "AutoUGC: OFF"
+	end
+end
+
+local function stopLoop(keepAutoUgc)
+	ActiveMode = nil
+	ActivePartName = nil
+	ActiveIndex = nil
+	LoopToken += 1
+	if not keepAutoUgc and AutoUgcEnabled then
+		AutoUgcEnabled = false
+		if autoUgcConn then
+			autoUgcConn:Disconnect()
+			autoUgcConn = nil
+		end
+	end
+	refreshButtonHighlights()
+	if TitleLabel and TitleLabel.Parent then
+		TitleLabel.Text = "Scavenger TP"
+	end
+end
+
+local function startAllLoop(fromAutoUgc)
+	if ActiveMode == "ALL" and not fromAutoUgc then
+		stopLoop(false)
+		return
+	end
+
+	ActiveMode = "ALL"
+	ActivePartName = nil
+	ActiveIndex = nil
+	LoopToken += 1
+	local myToken = LoopToken
+	ensureHuntBegun(getActiveUgc())
+	refreshButtonHighlights()
+
+	local function isValid()
+		return ActiveMode == "ALL" and LoopToken == myToken
+	end
+
+	task.spawn(function()
+		while isValid() do
+			local orderedParts, _, remMap = getActivePartsList()
+			for idx, partName in ipairs(orderedParts) do
+				if not isValid() then
+					break
+				end
+				local limit = remMap and (remMap[partName] or 0) or nil
+				local matches = findAllPartsByName(partName, limit)
+				for i, item in ipairs(matches) do
+					if not isValid() then
+						break
+					end
+					if not isItemActiveInMap(item.instance) then
+						continue
+					end
+					tpAndWaitCollected(item, isValid, function(rem, coolingDown)
+						if TitleLabel and TitleLabel.Parent and isValid() then
+							if coolingDown then
+								TitleLabel.Text = string.format("CD %.1fs All #%d", rem, idx)
+							else
+								TitleLabel.Text = string.format("All #%d (%d/%d) %.1fs", idx, i, #matches, rem)
+							end
+						end
+					end)
+					refreshThemeUi()
+					if AutoClaimEnabled or AutoUgcEnabled then
+						attemptAutoClaimForUgc(getActiveUgc())
+					end
+				end
+			end
+			if isValid() then
+				RunService.Heartbeat:Wait()
+			end
+		end
+	end)
+end
+
+local function setAutoUgcEnabled(enabled)
+	AutoUgcEnabled = enabled
+	if autoUgcConn then
+		autoUgcConn:Disconnect()
+		autoUgcConn = nil
+	end
+
+	if AutoUgcEnabled then
+		if not AutoClaimEnabled then
+			setAutoClaimEnabled(true)
+		end
+
+		local elapsed = AUTO_UGC_INTERVAL
+		autoUgcConn = RunService.Heartbeat:Connect(function(dt)
+			if not AutoUgcEnabled then
+				return
+			end
+			elapsed += dt
+			if elapsed >= AUTO_UGC_INTERVAL then
+				elapsed = 0
+				local targetIdx = pickBestAutoUgcIndex()
+				if targetIdx and SelectedUgcIndex ~= targetIdx then
+					SelectedUgcIndex = targetIdx
+					updateNextUgcTimerLabel()
+					refreshButtonHighlights()
+					if EspEnabled then
+						updateEspHighlights()
+					end
+				end
+
+				local ugc = getActiveUgc()
+				if ugc and ugc.asset_id then
+					ensureHuntBegun(ugc)
+					local ready, statusText = isUgcReadyToClaim(ugc)
+					if ready then
+						attemptAutoClaimForUgc(ugc)
+					elseif ActiveMode == nil then
+						startAllLoop(true)
+					end
+					if TitleLabel and TitleLabel.Parent and ActiveMode == nil then
+						TitleLabel.Text = string.format("Auto [%s] %s", ugc.short, statusText)
+					end
+				end
+			end
+		end)
+	elseif ActiveMode == "ALL" then
+		stopLoop(true)
+	end
+
+	refreshButtonHighlights()
 end
 
 AutoClaimToggleBtn.MouseButton1Click:Connect(function()
 	setAutoClaimEnabled(not AutoClaimEnabled)
 	refreshButtonHighlights()
+end)
+
+AutoUgcToggleBtn.MouseButton1Click:Connect(function()
+	setAutoUgcEnabled(not AutoUgcEnabled)
 end)
 
 ManualClaimBtn.MouseButton1Click:Connect(function()
@@ -1940,17 +2190,6 @@ ManualClaimBtn.MouseButton1Click:Connect(function()
 		TitleLabel.Text = didClaim and ("Klaim: " .. infoText) or ("Belum Klaim: " .. infoText)
 	end
 end)
-
-local function stopLoop()
-	ActiveMode = nil
-	ActivePartName = nil
-	ActiveIndex = nil
-	LoopToken += 1
-	refreshButtonHighlights()
-	if TitleLabel and TitleLabel.Parent then
-		TitleLabel.Text = "Scavenger TP"
-	end
-end
 
 local function startSingleLoop(idx, partName, shortName)
 	local _, allowedSet, remMap = getActivePartsList()
@@ -1963,8 +2202,12 @@ local function startSingleLoop(idx, partName, shortName)
 	end
 
 	if ActiveMode == "SINGLE" and ActiveIndex == idx then
-		stopLoop()
+		stopLoop(false)
 		return
+	end
+
+	if AutoUgcEnabled then
+		setAutoUgcEnabled(false)
 	end
 
 	ActiveMode = "SINGLE"
@@ -2017,70 +2260,17 @@ local function startSingleLoop(idx, partName, shortName)
 	end)
 end
 
-local function startAllLoop()
-	if ActiveMode == "ALL" then
-		stopLoop()
-		return
-	end
-
-	ActiveMode = "ALL"
-	ActivePartName = nil
-	ActiveIndex = nil
-	LoopToken += 1
-	local myToken = LoopToken
-	ensureHuntBegun(getActiveUgc())
-	refreshButtonHighlights()
-
-	local function isValid()
-		return ActiveMode == "ALL" and LoopToken == myToken
-	end
-
-	task.spawn(function()
-		while isValid() do
-			local orderedParts, _, remMap = getActivePartsList()
-			for idx, partName in ipairs(orderedParts) do
-				if not isValid() then
-					break
-				end
-				local limit = remMap and (remMap[partName] or 0) or nil
-				local matches = findAllPartsByName(partName, limit)
-				for i, item in ipairs(matches) do
-					if not isValid() then
-						break
-					end
-					if not isItemActiveInMap(item.instance) then
-						continue
-					end
-					tpAndWaitCollected(item, isValid, function(rem, coolingDown)
-						if TitleLabel and TitleLabel.Parent and isValid() then
-							if coolingDown then
-								TitleLabel.Text = string.format("CD %.1fs All #%d", rem, idx)
-							else
-								TitleLabel.Text = string.format("All #%d (%d/%d) %.1fs", idx, i, #matches, rem)
-							end
-						end
-					end)
-					refreshThemeUi()
-					if AutoClaimEnabled then
-						attemptAutoClaimForUgc(getActiveUgc())
-					end
-				end
-			end
-			if isValid() then
-				RunService.Heartbeat:Wait()
-			end
-		end
-	end)
-end
-
 ThemeBtn.MouseButton1Click:Connect(function()
+	if AutoUgcEnabled then
+		setAutoUgcEnabled(false)
+	end
 	SelectedUgcIndex += 1
 	if SelectedUgcIndex > #UGC_THEMES then
 		SelectedUgcIndex = 1
 	end
 	updateNextUgcTimerLabel()
 	if ActiveMode then
-		stopLoop()
+		stopLoop(false)
 	else
 		refreshButtonHighlights()
 	end
@@ -2139,7 +2329,7 @@ allBtn.Parent = BottomBar
 styleButton(allBtn, ALL_BTN_COLOR)
 
 allBtn.MouseButton1Click:Connect(function()
-	startAllLoop()
+	startAllLoop(false)
 end)
 
 buttonsByOrder[#ALL_SCAVENGER_PARTS + 1] = allBtn
@@ -2170,6 +2360,10 @@ hidePlrBtn.MouseButton1Click:Connect(function()
 	refreshButtonHighlights()
 end)
 
+SizeModeBtn.MouseButton1Click:Connect(function()
+	cycleScaleMode()
+end)
+
 MinBtn.MouseButton1Click:Connect(function()
 	Minimized = not Minimized
 	BodyFrame.Visible = not Minimized
@@ -2178,7 +2372,8 @@ MinBtn.MouseButton1Click:Connect(function()
 end)
 
 CloseBtn.MouseButton1Click:Connect(function()
-	stopLoop()
+	stopLoop(false)
+	setAutoUgcEnabled(false)
 	setAutoClaimEnabled(false)
 	setEspEnabled(false)
 	setHidePlayersEnabled(false)
