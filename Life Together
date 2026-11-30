@@ -91,29 +91,29 @@ local ugcCountdownAnchor = {
 	targetClock = nil,
 }
 
-local HARI_ID = {
-	[1] = "Min",
-	[2] = "Sen",
-	[3] = "Sel",
-	[4] = "Rab",
-	[5] = "Kam",
-	[6] = "Jum",
-	[7] = "Sab",
+local HARI_LENGKAP_ID = {
+	[1] = "Minggu",
+	[2] = "Senin",
+	[3] = "Selasa",
+	[4] = "Rabu",
+	[5] = "Kamis",
+	[6] = "Jumat",
+	[7] = "Sabtu",
 }
 
-local BULAN_ID = {
-	[1] = "Jan",
-	[2] = "Feb",
-	[3] = "Mar",
-	[4] = "Apr",
+local BULAN_LENGKAP_ID = {
+	[1] = "Januari",
+	[2] = "Februari",
+	[3] = "Maret",
+	[4] = "April",
 	[5] = "Mei",
-	[6] = "Jun",
-	[7] = "Jul",
-	[8] = "Agu",
-	[9] = "Sep",
-	[10] = "Okt",
-	[11] = "Nov",
-	[12] = "Des",
+	[6] = "Juni",
+	[7] = "Juli",
+	[8] = "Agustus",
+	[9] = "September",
+	[10] = "Oktober",
+	[11] = "November",
+	[12] = "Desember",
 }
 
 local function getHuntData()
@@ -154,10 +154,152 @@ local function getStepsInfo()
 	end)
 end
 
+local function getUgcClient()
+	return safeRequire(function()
+		return require(ReplicatedStorage.Modules.Game.BrandIntegrations.General.UGCClient)
+	end)
+end
+
 local function getCoreData()
 	return safeRequire(function()
 		return require(ReplicatedStorage.Modules.Core.Data)
 	end)
+end
+
+local function getUgcStockInfo(assetId)
+	if not assetId then
+		return nil
+	end
+	local ugcClient = getUgcClient()
+	if ugcClient and typeof(ugcClient.get_stock) == "function" then
+		local ok, stock = pcall(ugcClient.get_stock, assetId)
+		if ok and typeof(stock) == "table" then
+			return stock
+		end
+	end
+	local attr = Workspace:GetAttribute("UGCStock")
+	if typeof(attr) == "string" and attr ~= "" then
+		local ok, decoded = pcall(HttpService.JSONDecode, HttpService, attr)
+		if ok and typeof(decoded) == "table" and typeof(decoded[tostring(assetId)]) == "table" then
+			return decoded[tostring(assetId)]
+		end
+	end
+	return nil
+end
+
+local function isUgcSoldOut(assetId)
+	if not assetId then
+		return false
+	end
+	local ugcClient = getUgcClient()
+	if ugcClient and typeof(ugcClient.is_sold_out) == "function" then
+		local ok, soldOut = pcall(ugcClient.is_sold_out, assetId)
+		if ok and soldOut == true then
+			return true
+		end
+	end
+	local stock = getUgcStockInfo(assetId)
+	if typeof(stock) == "table" and stock.available ~= nil and tonumber(stock.available) <= 0 then
+		return true
+	end
+	return false
+end
+
+local function getUgcStockSummary(assetId)
+	local stock = getUgcStockInfo(assetId)
+	if typeof(stock) ~= "table" then
+		return nil
+	end
+	local avail = tonumber(stock.available)
+	local total = tonumber(stock.total)
+	if avail and total and total > 0 then
+		return string.format("%d/%d", math.max(0, avail), total)
+	elseif avail then
+		return tostring(math.max(0, avail))
+	end
+	return nil
+end
+
+local function getStepsServerNow(stepsInfo)
+	if stepsInfo and typeof(stepsInfo.now) == "function" then
+		local ok, nowVal = pcall(stepsInfo.now)
+		if ok and tonumber(nowVal) and tonumber(nowVal) > 0 then
+			return tonumber(nowVal)
+		end
+	end
+	return os.time()
+end
+
+local function getItemReleaseTimestamp(stepsInfo, item)
+	if not stepsInfo or typeof(item) ~= "table" then
+		return nil
+	end
+	if typeof(stepsInfo.get_release_time) == "function" then
+		local ok, rel = pcall(stepsInfo.get_release_time, item)
+		if ok and tonumber(rel) and tonumber(rel) > 0 then
+			return tonumber(rel)
+		end
+	end
+	if tonumber(item.release_time) and tonumber(item.release_time) > 0 then
+		return tonumber(item.release_time)
+	end
+	return nil
+end
+
+local function getStepsInfoNextDropInfo(selectedUgc)
+	local stepsInfo = getStepsInfo()
+	local questClient = getQuestClient()
+	if not stepsInfo then
+		return nil
+	end
+
+	local nowVal = getStepsServerNow(stepsInfo)
+
+	if selectedUgc and selectedUgc.asset_id and typeof(stepsInfo.get_ugc_item) == "function" then
+		local okItem, ugcItem = pcall(stepsInfo.get_ugc_item, selectedUgc.asset_id)
+		if okItem and typeof(ugcItem) == "table" then
+			local rel = getItemReleaseTimestamp(stepsInfo, ugcItem)
+			if rel and rel > nowVal then
+				return math.max(0, rel - nowVal), rel
+			end
+		end
+	end
+
+	if questClient and questClient.ugc_reward_on_display and typeof(questClient.ugc_reward_on_display.get) == "function" and typeof(stepsInfo.get_ugc_item) == "function" then
+		local okDispId, dispId = pcall(questClient.ugc_reward_on_display.get)
+		if okDispId and dispId then
+			local okDispItem, dispItem = pcall(stepsInfo.get_ugc_item, dispId)
+			if okDispItem and typeof(dispItem) == "table" then
+				local rel = getItemReleaseTimestamp(stepsInfo, dispItem)
+				if rel and rel > nowVal then
+					return math.max(0, rel - nowVal), rel
+				end
+			end
+		end
+	end
+
+	if typeof(stepsInfo.UGC_ITEMS) == "table" then
+		local nearestItem = nil
+		local nearestRel = nil
+
+		for _, item in pairs(stepsInfo.UGC_ITEMS) do
+			if typeof(item) == "table" and item.asset_id then
+				local rel = getItemReleaseTimestamp(stepsInfo, item)
+				if rel and rel > nowVal then
+					if not nearestRel or rel < nearestRel then
+						nearestRel = rel
+						nearestItem = item
+					end
+				end
+			end
+		end
+
+		if nearestItem and nearestRel then
+			return math.max(0, nearestRel - nowVal), nearestRel
+		end
+	end
+
+	return nil
 end
 
 local function parseTimeTextToSeconds(rawText)
@@ -165,19 +307,16 @@ local function parseTimeTextToSeconds(rawText)
 		return nil, false
 	end
 
-	-- Format HH:MM:SS
 	local h, m, s = string.match(rawText, "(%d+):(%d+):(%d+)")
 	if h and m and s then
 		return (tonumber(h) or 0) * 3600 + (tonumber(m) or 0) * 60 + (tonumber(s) or 0), true
 	end
 
-	-- Format MM:SS
 	local mm, ss = string.match(rawText, "(%d+):(%d+)")
 	if mm and ss then
 		return (tonumber(mm) or 0) * 60 + (tonumber(ss) or 0), true
 	end
 
-	-- Format teks bahasa Indonesia / Inggris: "Dalam 3 hari 13 jam", "IN 3D 13H", dll.
 	local lower = string.lower(rawText)
 	local totalSec = 0
 	local hasExactMinSec = false
@@ -204,7 +343,7 @@ local function parseTimeTextToSeconds(rawText)
 
 	local secs = string.match(lower, "(%d+)%s*detik") or string.match(lower, "(%d+)%s*secs?") or string.match(lower, "(%d+)%s*seconds?") or string.match(lower, "(%d+)%s*s%f[%A]")
 	if secs then
-		totalSec += (tonumber(secs) or 0)
+		totalSec += (tonumber(secs) or 0) * 60
 		hasExactMinSec = true
 		matchedAny = true
 	end
@@ -257,15 +396,18 @@ local function findUgcCountdownLabel()
 	return nil
 end
 
-local function formatTargetHariTanggal(remainingSeconds)
-	local targetUnix = os.time() + math.max(0, math.floor(tonumber(remainingSeconds) or 0))
+local function formatTargetHariTanggal(remainingSeconds, explicitTargetUnix)
+	local targetUnix = tonumber(explicitTargetUnix)
+	if not targetUnix or targetUnix <= 0 then
+		targetUnix = os.time() + math.max(0, math.floor(tonumber(remainingSeconds) or 0))
+	end
 	local dt = os.date("*t", targetUnix)
 	if typeof(dt) == "table" then
-		local hariName = HARI_ID[dt.wday] or ""
-		local bulanName = BULAN_ID[dt.month] or tostring(dt.month)
-		return string.format("%s/%d %s", hariName, dt.day, bulanName)
+		local hariName = HARI_LENGKAP_ID[dt.wday] or ""
+		local bulanName = BULAN_LENGKAP_ID[dt.month] or tostring(dt.month)
+		return string.format("%s, %d %s %d", hariName, dt.day, bulanName, dt.year)
 	end
-	return os.date("%a/%d %b", targetUnix)
+	return os.date("%A, %d %B %Y", targetUnix)
 end
 
 local function formatCountdownDhms(seconds)
@@ -295,7 +437,12 @@ local function normalizeTargetSeconds(rawVal)
 	return nil
 end
 
-local function getNextUgcRemainingSeconds()
+local function getNextUgcRemainingSeconds(selectedUgc)
+	local dropRem, dropTargetUnix = getStepsInfoNextDropInfo(selectedUgc)
+	if dropRem ~= nil then
+		return dropRem, dropTargetUnix
+	end
+
 	local trackLbl = findUgcCountdownLabel()
 	if trackLbl and trackLbl.Parent and typeof(trackLbl.Text) == "string" then
 		local parsedSec, hasExactMinSec = parseTimeTextToSeconds(trackLbl.Text)
@@ -303,14 +450,14 @@ local function getNextUgcRemainingSeconds()
 			if hasExactMinSec then
 				ugcCountdownAnchor.sourceText = trackLbl.Text
 				ugcCountdownAnchor.targetClock = os.clock() + parsedSec
-				return parsedSec, "UI_EXACT", trackLbl.Text
+				return parsedSec, nil
 			else
 				if ugcCountdownAnchor.sourceText ~= trackLbl.Text or not ugcCountdownAnchor.targetClock then
 					ugcCountdownAnchor.sourceText = trackLbl.Text
 					ugcCountdownAnchor.targetClock = os.clock() + parsedSec
 				end
 				local rem = math.max(0, ugcCountdownAnchor.targetClock - os.clock())
-				return rem, "UI_TICK", trackLbl.Text
+				return rem, nil
 			end
 		end
 	end
@@ -325,9 +472,11 @@ local function getNextUgcRemainingSeconds()
 		"StepsUgcNextTime",
 	}
 	for _, key in ipairs(attrKeys) do
-		local rem = normalizeTargetSeconds(Workspace:GetAttribute(key))
+		local raw = Workspace:GetAttribute(key)
+		local rem = normalizeTargetSeconds(raw)
 		if rem ~= nil then
-			return rem, "LIVE", nil
+			local targetUnix = (tonumber(raw) and tonumber(raw) > 1e8) and tonumber(raw) or nil
+			return rem, targetUnix
 		end
 	end
 
@@ -342,33 +491,11 @@ local function getNextUgcRemainingSeconds()
 			"reset_at",
 		}
 		for _, key in ipairs(dataKeys) do
-			local rem = normalizeTargetSeconds(huntData[key])
+			local raw = huntData[key]
+			local rem = normalizeTargetSeconds(raw)
 			if rem ~= nil then
-				return rem, "LIVE", nil
-			end
-		end
-	end
-
-	local stepsInfo = getStepsInfo()
-	if typeof(stepsInfo) == "table" then
-		for _, fnName in ipairs({ "get_next_ugc_time", "get_next_reset_time", "get_ugc_rotation_info" }) do
-			if typeof(stepsInfo[fnName]) == "function" then
-				local ok, res = pcall(stepsInfo[fnName])
-				if ok and res ~= nil then
-					if typeof(res) == "table" then
-						for _, k in ipairs({ "next_ugc_time", "next_timestamp", "reset_time", "remaining" }) do
-							local rem = normalizeTargetSeconds(res[k])
-							if rem ~= nil then
-								return rem, "LIVE", nil
-							end
-						end
-					else
-						local rem = normalizeTargetSeconds(res)
-						if rem ~= nil then
-							return rem, "LIVE", nil
-						end
-					end
-				end
+				local targetUnix = (tonumber(raw) and tonumber(raw) > 1e8) and tonumber(raw) or nil
+				return rem, targetUnix
 			end
 		end
 	end
@@ -376,7 +503,7 @@ local function getNextUgcRemainingSeconds()
 	local rot = math.max(10, tonumber(UGC_ROTATION_SECONDS) or 3600)
 	local nowSec = os.time()
 	local remCycle = rot - (nowSec % rot)
-	return remCycle, "CYCLE", nil
+	return remCycle, nowSec + remCycle
 end
 
 local function getHuntRecord(assetId)
@@ -545,6 +672,11 @@ local function isUgcReadyToClaim(ugcEntry)
 		end
 	end
 
+	if isUgcSoldOut(ugcEntry.asset_id) then
+		return false, "Sold Out"
+	end
+
+	local stockSummary = getUgcStockSummary(ugcEntry.asset_id)
 	local foundCount = getCollectedCountForUgc(ugcEntry.asset_id)
 	local totalNeeded = getThemeTotal(ugcEntry.theme_id)
 	local completedByCount = foundCount >= totalNeeded
@@ -556,6 +688,9 @@ local function isUgcReadyToClaim(ugcEntry)
 	end
 
 	if not (completedByCount or statusClaim) then
+		if stockSummary then
+			return false, string.format("Prop %d/%d | %s", foundCount, totalNeeded, stockSummary)
+		end
 		return false, string.format("Prop %d/%d", foundCount, totalNeeded)
 	end
 
@@ -565,6 +700,9 @@ local function isUgcReadyToClaim(ugcEntry)
 		return false, string.format("Tunggu %.0fs", math.ceil(minClaimSec - elapsed))
 	end
 
+	if stockSummary then
+		return true, string.format("Siap Klaim (%s)", stockSummary)
+	end
 	return true, "Siap Klaim"
 end
 
@@ -651,6 +789,7 @@ local espConn = nil
 local autoClaimConn = nil
 local nextUgcTimerConn = nil
 local trackLabelConn = nil
+local stockAttrConn = nil
 local hookedTrackLabel = nil
 local attachedParent = nil
 
@@ -668,9 +807,9 @@ local TOP_BAR_HEIGHT = 24
 local THEME_BAR_HEIGHT = 20
 local DELAY_BAR_HEIGHT = 20
 local CLAIM_BAR_HEIGHT = 20
-local NEXT_UGC_BAR_HEIGHT = 18
+local NEXT_UGC_BAR_HEIGHT = 20
 local BOTTOM_BAR_HEIGHT = 22
-local FULL_WIDTH = 232
+local FULL_WIDTH = 256
 
 local function getActiveUgc()
 	return UGC_THEMES[SelectedUgcIndex] or UGC_THEMES[1]
@@ -718,10 +857,31 @@ local function updateNextUgcTimerLabel()
 	if not NextUgcTimerLabel or not NextUgcTimerLabel.Parent then
 		return
 	end
-	local remSec = getNextUgcRemainingSeconds()
-	local tglStr = formatTargetHariTanggal(remSec)
+	local remSec, targetUnix = getNextUgcRemainingSeconds(getActiveUgc())
+	local tglStr = formatTargetHariTanggal(remSec, targetUnix)
 	local dhmsStr = formatCountdownDhms(remSec)
 	NextUgcTimerLabel.Text = string.format("(%s) (%s)", tglStr, dhmsStr)
+end
+
+local function onStockUpdated()
+	updateNextUgcTimerLabel()
+	local ugc = getActiveUgc()
+	if TitleLabel and TitleLabel.Parent and ActiveMode == nil and ugc and ugc.asset_id then
+		local _, statusText = isUgcReadyToClaim(ugc)
+		TitleLabel.Text = string.format("[%s] %s", ugc.short, statusText)
+	end
+end
+
+local function startStockWatcher()
+	if stockAttrConn then
+		stockAttrConn:Disconnect()
+		stockAttrConn = nil
+	end
+	local ugcClient = getUgcClient()
+	if ugcClient and typeof(ugcClient.watch_stock) == "function" then
+		pcall(ugcClient.watch_stock, onStockUpdated)
+	end
+	stockAttrConn = Workspace:GetAttributeChangedSignal("UGCStock"):Connect(onStockUpdated)
 end
 
 local function bindTrackLabelListener()
@@ -1657,14 +1817,15 @@ end
 
 NextUgcTimerLabel = Instance.new("TextLabel")
 NextUgcTimerLabel.Name = "NextUgcTimerLabel"
-NextUgcTimerLabel.Size = UDim2.new(1, -10, 1, 0)
-NextUgcTimerLabel.Position = UDim2.new(0, 5, 0, 0)
+NextUgcTimerLabel.Size = UDim2.new(1, -6, 1, 0)
+NextUgcTimerLabel.Position = UDim2.new(0, 3, 0, 0)
 NextUgcTimerLabel.BackgroundTransparency = 1
-NextUgcTimerLabel.Text = "(---/-- ---) (00:00:00:00)"
+NextUgcTimerLabel.Text = "(Senin, 30 November 2026) (00:00:00:00)"
 NextUgcTimerLabel.TextColor3 = Color3.fromRGB(125, 211, 252)
-NextUgcTimerLabel.TextSize = 9
+NextUgcTimerLabel.TextSize = 8.2
 NextUgcTimerLabel.Font = Enum.Font.GothamBold
 NextUgcTimerLabel.TextXAlignment = Enum.TextXAlignment.Center
+NextUgcTimerLabel.TextTruncate = Enum.TextTruncate.AtEnd
 NextUgcTimerLabel.Parent = NextUgcBar
 
 local TOP_CONTROLS_OFFSET = 4 + THEME_BAR_HEIGHT + 3 + DELAY_BAR_HEIGHT + 3 + CLAIM_BAR_HEIGHT + 3 + NEXT_UGC_BAR_HEIGHT + 8
@@ -1917,6 +2078,7 @@ ThemeBtn.MouseButton1Click:Connect(function()
 	if SelectedUgcIndex > #UGC_THEMES then
 		SelectedUgcIndex = 1
 	end
+	updateNextUgcTimerLabel()
 	if ActiveMode then
 		stopLoop()
 	else
@@ -2028,6 +2190,10 @@ CloseBtn.MouseButton1Click:Connect(function()
 		trackLabelConn:Disconnect()
 		trackLabelConn = nil
 	end
+	if stockAttrConn then
+		stockAttrConn:Disconnect()
+		stockAttrConn = nil
+	end
 	ScreenGui:Destroy()
 end)
 
@@ -2064,5 +2230,6 @@ do
 end
 
 refreshButtonHighlights()
+startStockWatcher()
 startNextUgcTimerLoop()
 attachGuiToParent(ScreenGui)
