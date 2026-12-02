@@ -206,54 +206,67 @@ local function getSmelterObjects()
 	return smelter, prompt
 end
 
-local function parseNumericAmount(raw)
+local function parseNumberFromText(raw)
 	if typeof(raw) == "number" then
 		return raw
 	end
-	if typeof(raw) == "string" then
-		local cleaned = raw:gsub(",", ""):match("%-?%d+%.?%d*")
-		if cleaned then
-			return tonumber(cleaned)
-		end
+	if typeof(raw) ~= "string" then
+		return nil
+	end
+	local cleaned = raw:gsub(",", ""):match("%-?%d+%.?%d*")
+	if not cleaned then
+		return nil
+	end
+	return tonumber(cleaned)
+end
+
+local function getGoldOreCounterInstance()
+	local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+	if not playerGui then return nil end
+	local hud = playerGui:FindFirstChild("HUD")
+	if not hud then return nil end
+	local goldCounters = hud:FindFirstChild("GoldCounters")
+	if not goldCounters then return nil end
+	return goldCounters:FindFirstChild("GoldOreCounter")
+end
+
+local function getGoldOreCount()
+	local counter = getGoldOreCounterInstance()
+	if not counter then
+		return nil
+	end
+	if counter:IsA("TextLabel") or counter:IsA("TextBox") then
+		return parseNumberFromText(counter.Text)
+	end
+	if counter:IsA("ValueBase") then
+		return tonumber(counter.Value)
+	end
+	local textChild = counter:FindFirstChildWhichIsA("TextLabel", true) or counter:FindFirstChildWhichIsA("TextBox", true)
+	if textChild then
+		return parseNumberFromText(textChild.Text)
+	end
+	local valChild = counter:FindFirstChildWhichIsA("ValueBase", true)
+	if valChild then
+		return tonumber(valChild.Value)
 	end
 	return nil
 end
 
-local function getGoldOreCount()
-	local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
-	local hud = playerGui and playerGui:FindFirstChild("HUD")
-	local goldCounters = hud and hud:FindFirstChild("GoldCounters")
-	local counter = goldCounters and goldCounters:FindFirstChild("GoldOreCounter")
-	if not counter then
-		return nil
+local function deliverToSmelter()
+	onStatusChange("Delivering...", "Deliver")
+	local smelter, prompt = getSmelterObjects()
+	if not smelter and not prompt then
+		onStatusChange("Smelter not found", "Deliver")
+		return false
 	end
-
-	if counter:IsA("ValueBase") then
-		return parseNumericAmount(counter.Value)
+	if prompt then
+		firePrompt(prompt)
+		onStatusChange("Delivered", "Deliver")
+		return true
+	else
+		onStatusChange("Smelt prompt not found", "Deliver")
+		return false
 	end
-
-	if counter:IsA("TextLabel") or counter:IsA("TextButton") or counter:IsA("TextBox") then
-		local num = parseNumericAmount(counter.Text)
-		if num ~= nil then
-			return num
-		end
-	end
-
-	for _, desc in ipairs(counter:GetDescendants()) do
-		if desc:IsA("ValueBase") then
-			local num = parseNumericAmount(desc.Value)
-			if num ~= nil then
-				return num
-			end
-		elseif desc:IsA("TextLabel") or desc:IsA("TextButton") or desc:IsA("TextBox") then
-			local num = parseNumericAmount(desc.Text)
-			if num ~= nil then
-				return num
-			end
-		end
-	end
-
-	return nil
 end
 
 local function runSmelterBypassAndCountdown(token)
@@ -263,47 +276,52 @@ local function runSmelterBypassAndCountdown(token)
 	waitForSpawnedCharacter(token, 15)
 	if not isActive(token) then return end
 
-	onStatusChange("Delivering...", "Deliver")
-	local initialOre = getGoldOreCount()
-	local attempts = 0
+	-- Eksekusi awal ke smelter
+	deliverToSmelter()
+	if not isActive(token) then return end
+
+	-- Loop fire prompt smelter sampai GoldOreCounter berkurang dan mencapai 0
+	local lastOreCount = getGoldOreCount()
+	local lastFireClock = os.clock()
 
 	while isActive(token) do
-		attempts += 1
-		local smelter, prompt = getSmelterObjects()
-		if not smelter and not prompt then
-			onStatusChange("Smelter not found", "Deliver")
-			task.wait(0.5)
-		elseif prompt then
-			firePrompt(prompt)
-			onStatusChange(string.format("Delivering (#%d)...", attempts), "Deliver")
-		else
-			onStatusChange("Smelt prompt not found", "Deliver")
-			task.wait(0.5)
-		end
-
-		local checkStart = os.clock()
-		local decreased = false
-		while isActive(token) and (os.clock() - checkStart) < 0.8 do
-			local currentOre = getGoldOreCount()
-			if initialOre ~= nil and currentOre ~= nil and currentOre < initialOre then
-				decreased = true
-				break
-			elseif initialOre == nil and attempts >= 1 then
-				decreased = true
+		local currentOre = getGoldOreCount()
+		if currentOre ~= nil then
+			if currentOre <= 0 then
+				onStatusChange("GoldOreCounter = 0", "Smelter Done")
 				break
 			end
-			task.wait(0.1)
-		end
 
-		if decreased then
-			onStatusChange("GoldOre decreased", "Deliver")
+			if lastOreCount ~= nil and currentOre >= lastOreCount then
+				onStatusChange(string.format("Ore %g unchanged, retrying...", currentOre), "Smelter Retry")
+			else
+				onStatusChange(string.format("Ore left: %g, delivering...", currentOre), "Smelter")
+			end
+
+			lastOreCount = currentOre
+
+			if (os.clock() - lastFireClock) >= 0.45 then
+				local _, prompt = getSmelterObjects()
+				if prompt then
+					firePrompt(prompt)
+					lastFireClock = os.clock()
+				end
+			end
+		else
+			-- Fallback jika GoldOreCounter belum terdeteksi / tidak ditemukan: tetap pakai bypass 2s 1x
+			onStatusChange("Ore counter nil, fallback 2s...", "Smelter Fallback")
+			task.wait(2)
+			if not isActive(token) then return end
+			deliverToSmelter()
 			break
 		end
+
+		task.wait(0.15)
 	end
 
 	if not isActive(token) then return end
 
-	-- Masuk timer 18 detik setelah GoldOreCounter berkurang
+	-- Baru masuk timer ke minigame setelah GoldOreCounter jadi 0
 	onStatusChange("Waiting 18s...", "Wait")
 	local waitStart = os.clock()
 	while isActive(token) do
