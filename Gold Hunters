@@ -13,7 +13,7 @@ local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 local TARGET_PLACE_ID = 4655652068
 local MAX_REVEALS = 10
 local MAX_DIG_SPOTS = 10
-local DIG_STEP_DELAY = 5
+local DIG_STEP_DELAY = 2
 local MINIGAME_TP_DELAY = 20
 
 local AutoRunning = false
@@ -774,5 +774,3 @@ end)
 
 -- Jalankan Auto Play otomatis saat script di-execute
 setAutoPlay(autoPlayEnabled)
-
-Apakah delay 20 detik ini sudah pas, atau ada bagian lain yang ingin disesuaikan?
