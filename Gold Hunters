@@ -14,7 +14,7 @@ local TARGET_PLACE_ID = 4655652068
 local MAX_REVEALS = 10
 local MAX_DIG_SPOTS = 10
 local DIG_STEP_DELAY = 2
-local MINIGAME_TP_DELAY = 20
+local PORTAL_TELEPORT_DELAY = 20
 
 local AutoRunning = false
 local RunToken = 0
@@ -412,78 +412,15 @@ local function teleportToTargetPlace()
 end
 
 local function waitBeforeMinigameTeleport(token)
-	onStatusChange(string.format("Waiting %ds...", MINIGAME_TP_DELAY), "Wait")
 	local waitStart = os.clock()
 	while isActive(token) do
-		local remaining = MINIGAME_TP_DELAY - (os.clock() - waitStart)
-		if remaining <= 0 then break end
+		local remaining = PORTAL_TELEPORT_DELAY - (os.clock() - waitStart)
+		if remaining <= 0 then
+			break
+		end
 		onStatusChange(string.format("Waiting %ds...", math.ceil(remaining)), "Wait")
 		task.wait(0.5)
 	end
-	if isActive(token) then
-		teleportToTargetPlace()
-		task.wait(5)
-	end
-end
-
---// ===================== UGC TRACKER READER ===================== //--
-
-local function cleanRichText(str)
-	if type(str) ~= "string" then return "" end
-	local cleaned = str:gsub("<[^>]->", "")
-	cleaned = cleaned:gsub("^%s+", ""):gsub("%s+$", "")
-	return cleaned
-end
-
-local function getUGCTrackerDetails()
-	local plr = LocalPlayer or Players.LocalPlayer
-	if not plr then
-		return "LocalPlayer belum siap."
-	end
-
-	local playerGui = plr:FindFirstChild("PlayerGui")
-	if not playerGui then
-		return "PlayerGui belum ditemukan."
-	end
-
-	local tracker = playerGui:FindFirstChild("UGCTracker")
-	if not tracker then
-		return "UGCTracker tidak ditemukan di PlayerGui."
-	end
-
-	local lines = {}
-	local seenLines = {}
-
-	if tracker:IsA("ScreenGui") then
-		table.insert(lines, "Status UI: " .. (tracker.Enabled and "Aktif" or "Nonaktif"))
-	end
-
-	for _, desc in ipairs(tracker:GetDescendants()) do
-		if desc:IsA("TextLabel") or desc:IsA("TextButton") then
-			local rawText = desc.ContentText ~= "" and desc.ContentText or desc.Text
-			local text = cleanRichText(rawText)
-			if text ~= "" then
-				local labelName = desc.Name
-				local formatted
-				if labelName:lower() == "textlabel" or labelName:lower() == "title" or labelName:lower() == "value" then
-					formatted = text
-				else
-					formatted = string.format("%s: %s", labelName, text)
-				end
-
-				if not seenLines[formatted] then
-					seenLines[formatted] = true
-					table.insert(lines, "• " .. formatted)
-				end
-			end
-		end
-	end
-
-	if #lines == 0 then
-		return "UGCTracker ditemukan, namun belum ada teks detail."
-	end
-
-	return table.concat(lines, "\n")
 end
 
 local function runAutoPlayCycle(token)
@@ -506,6 +443,10 @@ local function runAutoPlayCycle(token)
 		task.wait(0.5)
 		if isActive(token) then
 			waitBeforeMinigameTeleport(token)
+			if isActive(token) then
+				teleportToTargetPlace()
+				task.wait(5)
+			end
 		end
 		return
 	end
@@ -629,6 +570,10 @@ local function runAutoPlayCycle(token)
 	if isActive(token) then
 		deliverToSmelter()
 		waitBeforeMinigameTeleport(token)
+		if isActive(token) then
+			teleportToTargetPlace()
+			task.wait(5)
+		end
 	end
 end
 
@@ -715,36 +660,6 @@ onStatusChange = function(statusText, stepText)
 	})
 end
 
-MainTab:CreateSection("UGC Tracker")
-
-local UGCTrackerParagraph = MainTab:CreateParagraph({
-	Title = "UGC Tracker Details",
-	Content = getUGCTrackerDetails()
-})
-
-local lastUGCContent = ""
-local function updateUGCTrackerUI(force)
-	local ok, details = pcall(getUGCTrackerDetails)
-	if ok and details then
-		if force or details ~= lastUGCContent then
-			lastUGCContent = details
-			pcall(function()
-				UGCTrackerParagraph:Set({
-					Title = "UGC Tracker Details",
-					Content = details
-				})
-			end)
-		end
-	end
-end
-
-MainTab:CreateButton({
-	Name = "Refresh UGC Tracker",
-	Callback = function()
-		updateUGCTrackerUI(true)
-	end,
-})
-
 MainTab:CreateSection("Quick Actions")
 
 MainTab:CreateButton({
@@ -764,13 +679,6 @@ MainTab:CreateButton({
 		end)
 	end,
 })
-
--- Loop pembaruan detail UGCTracker secara berkala
-task.spawn(function()
-	while task.wait(0.5) do
-		updateUGCTrackerUI(false)
-	end
-end)
 
 -- Jalankan Auto Play otomatis saat script di-execute
 setAutoPlay(autoPlayEnabled)
