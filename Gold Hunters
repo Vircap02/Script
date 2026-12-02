@@ -1,15 +1,13 @@
 local Players = game:GetService("Players")
 local TeleportService = game:GetService("TeleportService")
+
 local LocalPlayer = Players.LocalPlayer
-
-local coreGui = cloneref(game:GetService("CoreGui"))
-local userInputService = cloneref(game:GetService("UserInputService"))
-local runService = cloneref(game:GetService("RunService"))
-local tweenService = cloneref(game:GetService("TweenService"))
-
-if coreGui:FindFirstChild("AceSniperUI") then
-	coreGui.AceSniperUI:Destroy()
+if not LocalPlayer then
+	Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+	LocalPlayer = Players.LocalPlayer
 end
+
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 
 --// 「 Credits to Remote Detector 」
 local TARGET_PLACE_ID = 4655652068
@@ -61,9 +59,41 @@ local function isActive(token)
 	return AutoRunning and (token == RunToken)
 end
 
-local function getRootPart()
-	local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-	return char:FindFirstChild("HumanoidRootPart") or char:WaitForChild("HumanoidRootPart", 10)
+local function getRootPart(token)
+	local plr = LocalPlayer or Players.LocalPlayer
+	if not plr then
+		return nil
+	end
+
+	local char = plr.Character
+	if not char or not char.Parent then
+		local waitStart = os.clock()
+		repeat
+			if token and not isActive(token) then
+				return nil
+			end
+			char = plr.Character
+			if not char or not char.Parent then
+				pcall(function()
+					plr.CharacterAdded:Wait()
+				end)
+				char = plr.Character
+			end
+			if not char or not char.Parent then
+				task.wait(0.2)
+			end
+		until (char and char.Parent) or ((os.clock() - waitStart) > 15)
+	end
+
+	if not char or not char.Parent then
+		return nil
+	end
+
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	if not hrp then
+		hrp = char:WaitForChild("HumanoidRootPart", 10)
+	end
+	return hrp
 end
 
 local function getPivotCFrame(obj)
@@ -97,14 +127,18 @@ local function getPivotCFrame(obj)
 	return nil
 end
 
-local function teleportTo(cf)
-	if not cf then return end
-	local hrp = getRootPart()
-	if hrp then
-		hrp.AssemblyLinearVelocity = Vector3.zero
-		hrp.AssemblyAngularVelocity = Vector3.zero
-		hrp.CFrame = cf * CFrame.new(0, 3, 0)
+local function teleportTo(cf, token)
+	if not cf then return false end
+	local hrp = getRootPart(token)
+	if hrp and hrp.Parent then
+		local ok = pcall(function()
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			hrp.CFrame = cf * CFrame.new(0, 3, 0)
+		end)
+		return ok
 	end
+	return false
 end
 
 local function firePrompt(prompt)
@@ -261,7 +295,7 @@ local function focusSingleDigSpot(token, targetDig)
 
 	local lockedCF = digCF
 	onStatusChange("Focus 1 dig spot...", "Dig")
-	teleportTo(lockedCF)
+	teleportTo(lockedCF, token)
 	task.wait(0.2)
 
 	local activePrompt = getDigPrompt(targetDig)
@@ -277,7 +311,7 @@ local function focusSingleDigSpot(token, targetDig)
 
 		local updatedCF = getPivotCFrame(targetDig) or lockedCF
 		lockedCF = updatedCF
-		teleportTo(lockedCF)
+		teleportTo(lockedCF, token)
 
 		local latestPrompt = getDigPrompt(targetDig)
 		if latestPrompt and latestPrompt.Parent and latestPrompt.Enabled then
@@ -324,7 +358,7 @@ local function teleportToTargetPlace()
 	onStatusChange("Teleporting to game...", "Teleport To Game")
 	--// 「 Credits to Remote Detector 」
 	local ok, err = pcall(function()
-		TeleportService:Teleport(TARGET_PLACE_ID)
+		TeleportService:Teleport(TARGET_PLACE_ID, LocalPlayer)
 	end)
 	if not ok then
 		onStatusChange("TP Error: " .. tostring(err), "Teleport To Game")
@@ -333,6 +367,15 @@ end
 
 local function runAutoPlayCycle(token)
 	resetRecordedReveals()
+
+	onStatusChange("Loading character...", "Init")
+	if not getRootPart(token) then
+		if isActive(token) then
+			onStatusChange("Character not ready, retrying...", "Init")
+			task.wait(1)
+		end
+		return
+	end
 
 	onStatusChange("Scanning...", "Scan")
 	local _, scanPrompt = getScanObjects()
@@ -359,7 +402,7 @@ local function runAutoPlayCycle(token)
 
 	local promptCF = getPivotCFrame(scanPrompt.Parent) or getPivotCFrame(scanPrompt)
 	if promptCF then
-		teleportTo(promptCF)
+		teleportTo(promptCF, token)
 		task.wait(0.2)
 	end
 	firePrompt(scanPrompt)
@@ -407,7 +450,7 @@ local function runAutoPlayCycle(token)
 			if not isActive(token) then return end
 			local item = RecordedReveals[idx]
 			onStatusChange(string.format("Teleporting (%d/%d)...", idx, maxVisit), "TP Reveal")
-			teleportTo(item.cframe)
+			teleportTo(item.cframe, token)
 			task.wait(0.35)
 		end
 	end
@@ -465,7 +508,7 @@ local function runAutoPlayCycle(token)
 	local portalObj, portalPrompt = getPortalObjects()
 	local portalCF = getPivotCFrame(portalObj) or (portalPrompt and (getPivotCFrame(portalPrompt.Parent) or getPivotCFrame(portalPrompt)))
 	if portalCF then
-		teleportTo(portalCF)
+		teleportTo(portalCF, token)
 		task.wait(0.25)
 	end
 	if portalPrompt then
@@ -500,8 +543,9 @@ local function setAutoPlay(enabled)
 		return
 	end
 
-	onStatusChange("Auto started", "Init")
+	onStatusChange("Waiting map load...", "Init")
 	task.spawn(function()
+		task.wait(1)
 		while isActive(activeToken) do
 			local ok, err = pcall(function()
 				runAutoPlayCycle(activeToken)
@@ -517,380 +561,80 @@ local function setAutoPlay(enabled)
 	end)
 end
 
---// ===================== CUSTOM GUI ===================== //--
+--// ===================== RAYFIELD GUI ===================== //--
 
--- Warna Tema Halloween (Hitam Malam, Oranye Labu, Ungu Mistis)
-local COL_BG = Color3.fromRGB(15, 12, 22)
-local MIN_NORMAL = Color3.fromRGB(45, 25, 15)
-local MIN_HOVER = Color3.fromRGB(70, 35, 18)
-local CLOSE_NORMAL = Color3.fromRGB(45, 15, 15)
-local CLOSE_HOVER = Color3.fromRGB(80, 20, 20)
-
-local AUTO_OFF_NORMAL = Color3.fromRGB(32, 22, 45)
-local AUTO_OFF_HOVER = Color3.fromRGB(48, 32, 68)
-local AUTO_ON_NORMAL = Color3.fromRGB(165, 72, 0)
-local AUTO_ON_HOVER = Color3.fromRGB(205, 92, 0)
-
-local STROKE_CS = ColorSequence.new({
-	ColorSequenceKeypoint.new(0, Color3.fromRGB(40, 15, 60)),
-	ColorSequenceKeypoint.new(0.25, Color3.fromRGB(220, 100, 0)),
-	ColorSequenceKeypoint.new(0.4, Color3.fromRGB(255, 140, 0)),
-	ColorSequenceKeypoint.new(0.6, Color3.fromRGB(255, 140, 0)),
-	ColorSequenceKeypoint.new(0.75, Color3.fromRGB(220, 100, 0)),
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(40, 15, 60)),
+local Window = Rayfield:CreateWindow({
+	Name = "VIRGOBOY UI NEW | Gold Hunter",
+	Icon = 134667732794034,
+	LoadingTitle = "VIRGOBOY UI NEW",
+	LoadingSubtitle = "Made By Virgoboy",
+	Theme = "Default",
+	DisableRayfieldPrompts = false,
+	DisableBuildWarnings = false,
+	ConfigurationSaving = {
+		Enabled = false,
+		FolderName = nil,
+		FileName = "GoldHunterConfig"
+	},
+	Discord = {
+		Enabled = false,
+		Invite = "",
+		RememberJoins = false
+	},
+	KeySystem = false
 })
 
-local allGrads = {}
-
-local function animStroke(parent, thick)
-	local s = Instance.new("UIStroke")
-	s.Thickness = thick or 1
-	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	s.Color = Color3.new(1, 1, 1)
-	s.Parent = parent
-
-	local g = Instance.new("UIGradient")
-	g.Color = STROKE_CS
-	g.Rotation = 45
-	g.Parent = s
-
-	table.insert(allGrads, g)
-	return s
-end
-
-local gui = Instance.new("ScreenGui")
-gui.Name = "AceSniperUI"
-gui.ResetOnSpawn = false
-gui.Parent = coreGui
-
-local FULL_W, FULL_H = 290, 92
-local MINI_W, MINI_H = 42, 42
-
-local main = Instance.new("Frame")
-main.Size = UDim2.new(0, FULL_W, 0, FULL_H)
-main.Position = UDim2.new(0.5, -FULL_W // 2, 0.4, -FULL_H // 2)
-main.BackgroundColor3 = COL_BG
-main.BackgroundTransparency = 0.15
-main.BorderSizePixel = 0
-main.ClipsDescendants = true
-main.Active = true
-main.Parent = gui
-
-Instance.new("UICorner", main).CornerRadius = UDim.new(0, 10)
-animStroke(main, 1.5)
-
--- Logo Gambar di sebelah kiri Judul Utama
-local logoImg = Instance.new("ImageLabel")
-logoImg.Size = UDim2.new(0, 24, 0, 24)
-logoImg.Position = UDim2.new(0, 10, 0, 9)
-logoImg.BackgroundTransparency = 1
-logoImg.Image = "rbxassetid://134667732794034"
-logoImg.Parent = main
-
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -96, 0, 16)
-title.Position = UDim2.new(0, 40, 0, 8)
-title.BackgroundTransparency = 1
-title.Text = "VIRGOBOY UI NEW"
-title.Font = Enum.Font.GothamBlack
-title.TextSize = 11.5
-title.TextColor3 = Color3.fromRGB(255, 140, 0)
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.Parent = main
-
-local tGrad = Instance.new("UIGradient")
-tGrad.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 170, 50)),
-	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 170, 50)),
-})
-tGrad.Parent = title
-
-local desc = Instance.new("TextLabel")
-desc.Size = UDim2.new(1, -96, 0, 10)
-desc.Position = UDim2.new(0, 40, 0, 22)
-desc.BackgroundTransparency = 1
-desc.Text = "Made By Virgoboy"
-desc.Font = Enum.Font.GothamMedium
-desc.TextSize = 8.5
-desc.TextColor3 = Color3.fromRGB(180, 130, 220)
-desc.TextXAlignment = Enum.TextXAlignment.Left
-desc.Parent = main
-
--- Garis pemisah tipis di bawah header
-local divider = Instance.new("Frame")
-divider.Size = UDim2.new(1, -20, 0, 1)
-divider.Position = UDim2.new(0, 10, 0, 39)
-divider.BackgroundColor3 = Color3.fromRGB(255, 140, 0)
-divider.BackgroundTransparency = 0.75
-divider.BorderSizePixel = 0
-divider.Parent = main
-
--- Tombol Auto Play di bawah judul (Auto ON saat execute)
-local autoPlayEnabled = true
-local autoBtn = Instance.new("TextButton")
-autoBtn.Size = UDim2.new(1, -20, 0, 24)
-autoBtn.Position = UDim2.new(0, 10, 0, 45)
-autoBtn.BackgroundColor3 = AUTO_ON_NORMAL
-autoBtn.Text = "AUTO PLAY : ON"
-autoBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-autoBtn.Font = Enum.Font.GothamBlack
-autoBtn.TextSize = 10
-autoBtn.BorderSizePixel = 0
-autoBtn.AutoButtonColor = false
-autoBtn.Parent = main
-Instance.new("UICorner", autoBtn).CornerRadius = UDim.new(0, 6)
-animStroke(autoBtn, 1)
-
-local autoScale = Instance.new("UIScale")
-autoScale.Scale = 1
-autoScale.Parent = autoBtn
-
--- Label Status kecil di bawah tombol Auto Play
-local statusLabel = Instance.new("TextLabel")
-statusLabel.Size = UDim2.new(1, -20, 0, 14)
-statusLabel.Position = UDim2.new(0, 10, 0, 72)
-statusLabel.BackgroundTransparency = 1
-statusLabel.Text = "Status: Auto started (Init)"
-statusLabel.Font = Enum.Font.GothamMedium
-statusLabel.TextSize = 8.5
-statusLabel.TextColor3 = Color3.fromRGB(190, 175, 215)
-statusLabel.TextXAlignment = Enum.TextXAlignment.Left
-statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
-statusLabel.Parent = main
-
-local function refreshAutoBtnVisual(isHover)
-	if autoPlayEnabled then
-		autoBtn.BackgroundColor3 = isHover and AUTO_ON_HOVER or AUTO_ON_NORMAL
-		autoBtn.Text = "AUTO PLAY : ON"
-		autoBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	else
-		autoBtn.BackgroundColor3 = isHover and AUTO_OFF_HOVER or AUTO_OFF_NORMAL
-		autoBtn.Text = "AUTO PLAY : OFF"
-		autoBtn.TextColor3 = Color3.fromRGB(220, 195, 255)
+local MainTab = Window:CreateTab("Auto Play", nil)
+pcall(function()
+	if Window.SelectTab then
+		Window:SelectTab(MainTab)
 	end
-end
+end)
+
+MainTab:CreateSection("Control")
+
+local autoPlayEnabled = true
+local AutoPlayToggle = MainTab:CreateToggle({
+	Name = "Auto Play",
+	CurrentValue = autoPlayEnabled,
+	Flag = "AutoPlayToggle",
+	Callback = function(Value)
+		autoPlayEnabled = Value
+		setAutoPlay(Value)
+	end,
+})
+
+local StatusParagraph = MainTab:CreateParagraph({
+	Title = "Status",
+	Content = "Waiting map load... (Init)"
+})
 
 onStatusChange = function(statusText, stepText)
-	statusLabel.Text = string.format("Status: %s (%s)", tostring(statusText or "-"), tostring(stepText or "-"))
+	StatusParagraph:Set({
+		Title = "Status",
+		Content = string.format("%s (%s)", tostring(statusText or "-"), tostring(stepText or "-"))
+	})
 end
 
-local isAutoHovered = false
-autoBtn.MouseEnter:Connect(function()
-	isAutoHovered = true
-	tweenService:Create(autoBtn, TweenInfo.new(0.15), {
-		BackgroundColor3 = autoPlayEnabled and AUTO_ON_HOVER or AUTO_OFF_HOVER
-	}):Play()
-end)
+MainTab:CreateSection("Quick Actions")
 
-autoBtn.MouseLeave:Connect(function()
-	isAutoHovered = false
-	tweenService:Create(autoBtn, TweenInfo.new(0.15), {
-		BackgroundColor3 = autoPlayEnabled and AUTO_ON_NORMAL or AUTO_OFF_NORMAL
-	}):Play()
-end)
-
-autoBtn.MouseButton1Down:Connect(function()
-	tweenService:Create(autoScale, TweenInfo.new(0.07, Enum.EasingStyle.Linear), {Scale = 0.96}):Play()
-end)
-
-autoBtn.MouseButton1Up:Connect(function()
-	tweenService:Create(autoScale, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
-end)
-
-autoBtn.MouseButton1Click:Connect(function()
-	autoPlayEnabled = not autoPlayEnabled
-	refreshAutoBtnVisual(isAutoHovered)
-	setAutoPlay(autoPlayEnabled)
-end)
-
--- Tombol Close (X) di dalam panel utama (posisi paling kanan)
-local closeBtn = Instance.new("TextButton")
-closeBtn.Size = UDim2.new(0, 22, 0, 22)
-closeBtn.Position = UDim2.new(1, -30, 0, 8)
-closeBtn.BackgroundColor3 = CLOSE_NORMAL
-closeBtn.Text = "X"
-closeBtn.TextColor3 = Color3.fromRGB(255, 120, 120)
-closeBtn.Font = Enum.Font.GothamBlack
-closeBtn.TextSize = 11
-closeBtn.BorderSizePixel = 0
-closeBtn.AutoButtonColor = false
-closeBtn.Parent = main
-Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 5)
-animStroke(closeBtn, 1)
-
-local closeScale = Instance.new("UIScale")
-closeScale.Scale = 1
-closeScale.Parent = closeBtn
-
--- Tombol Minimize (-) bergeser sedikit ke kiri agar ada ruang untuk tombol Close
-local minimized = false
-local minBtn = Instance.new("TextButton")
-minBtn.Size = UDim2.new(0, 22, 0, 22)
-minBtn.Position = UDim2.new(1, -56, 0, 8)
-minBtn.BackgroundColor3 = MIN_NORMAL
-minBtn.Text = "-"
-minBtn.TextColor3 = Color3.fromRGB(255, 200, 100)
-minBtn.Font = Enum.Font.GothamBlack
-minBtn.TextSize = 13
-minBtn.BorderSizePixel = 0
-minBtn.AutoButtonColor = false
-minBtn.Parent = main
-Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 5)
-animStroke(minBtn, 1)
-
-local minScale = Instance.new("UIScale")
-minScale.Scale = 1
-minScale.Parent = minBtn
-
--- Pop-up ikon kecil menggunakan gambar kustom saat minimize
-local floatingIcon = Instance.new("ImageButton")
-floatingIcon.Size = UDim2.new(0, MINI_W, 0, MINI_H)
-floatingIcon.Position = main.Position
-floatingIcon.BackgroundColor3 = COL_BG
-floatingIcon.BackgroundTransparency = 0.15
-floatingIcon.Image = "rbxassetid://134667732794034"
-floatingIcon.Visible = false
-floatingIcon.AutoButtonColor = false
-floatingIcon.BorderSizePixel = 0
-floatingIcon.Parent = gui
-
-Instance.new("UICorner", floatingIcon).CornerRadius = UDim.new(0, 10)
-animStroke(floatingIcon, 1.5)
-
--- Interaksi Tombol Minimize
-minBtn.MouseEnter:Connect(function()
-	tweenService:Create(minBtn, TweenInfo.new(0.15), {BackgroundColor3 = MIN_HOVER}):Play()
-end)
-
-minBtn.MouseLeave:Connect(function()
-	tweenService:Create(minBtn, TweenInfo.new(0.15), {BackgroundColor3 = MIN_NORMAL}):Play()
-end)
-
-minBtn.MouseButton1Down:Connect(function()
-	tweenService:Create(minBtn, TweenInfo.new(0.05), {BackgroundColor3 = Color3.fromRGB(20, 10, 5)}):Play()
-	tweenService:Create(minScale, TweenInfo.new(0.07, Enum.EasingStyle.Linear), {Scale = 0.93}):Play()
-	task.delay(0.07, function()
-		tweenService:Create(minBtn, TweenInfo.new(0.18), {BackgroundColor3 = MIN_NORMAL}):Play()
-		tweenService:Create(minScale, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
-	end)
-end)
-
--- Interaksi Tombol Close
-closeBtn.MouseEnter:Connect(function()
-	tweenService:Create(closeBtn, TweenInfo.new(0.15), {BackgroundColor3 = CLOSE_HOVER}):Play()
-end)
-
-closeBtn.MouseLeave:Connect(function()
-	tweenService:Create(closeBtn, TweenInfo.new(0.15), {BackgroundColor3 = CLOSE_NORMAL}):Play()
-end)
-
-closeBtn.MouseButton1Down:Connect(function()
-	tweenService:Create(closeBtn, TweenInfo.new(0.05), {BackgroundColor3 = Color3.fromRGB(30, 5, 5)}):Play()
-	tweenService:Create(closeScale, TweenInfo.new(0.07, Enum.EasingStyle.Linear), {Scale = 0.93}):Play()
-end)
-
-closeBtn.MouseButton1Click:Connect(function()
-	autoPlayEnabled = false
-	setAutoPlay(false)
-
-	local tweenClose = tweenService:Create(main, TweenInfo.new(0.2, Enum.EasingStyle.Quint), {
-		Size = UDim2.new(0, 0, 0, 0),
-		BackgroundTransparency = 1
-	})
-	tweenClose:Play()
-	tweenClose.Completed:Connect(function()
-		gui:Destroy()
-	end)
-end)
-
--- Fungsi Toggle Minimize / Restore
-minBtn.MouseButton1Click:Connect(function()
-	minimized = true
-
-	floatingIcon.Position = main.Position
-
-	local tweenOut = tweenService:Create(main, TweenInfo.new(0.2, Enum.EasingStyle.Quint), {
-		Size = UDim2.new(0, MINI_W, 0, MINI_H),
-		BackgroundTransparency = 1
-	})
-
-	tweenOut:Play()
-	tweenOut.Completed:Connect(function()
-		if minimized then
-			main.Visible = false
-			floatingIcon.Visible = true
-		end
-	end)
-end)
-
-floatingIcon.MouseButton1Click:Connect(function()
-	minimized = false
-
-	main.Position = floatingIcon.Position
-	main.Visible = true
-	floatingIcon.Visible = false
-
-	main.Size = UDim2.new(0, MINI_W, 0, MINI_H)
-	main.BackgroundTransparency = 1
-
-	local tweenIn = tweenService:Create(main, TweenInfo.new(0.3, Enum.EasingStyle.Quint), {
-		Size = UDim2.new(0, FULL_W, 0, FULL_H),
-		BackgroundTransparency = 0.15
-	})
-	tweenIn:Play()
-end)
-
--- Sistem Dragging untuk Panel Utama & Pop-up Ikon Kecil
-do
-	local dragging, dragStart, startPos = false, nil, nil
-
-	local function applyDrag(obj)
-		obj.InputBegan:Connect(function(i)
-			if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-				local abs = obj.AbsolutePosition
-				obj.Position = UDim2.new(0, abs.X, 0, abs.Y)
-				dragging = true
-				dragStart = i.Position
-				startPos = obj.Position
-			end
+MainTab:CreateButton({
+	Name = "Deliver to Smelter",
+	Callback = function()
+		task.spawn(function()
+			deliverToSmelter()
 		end)
-	end
+	end,
+})
 
-	applyDrag(main)
-	applyDrag(floatingIcon)
-
-	userInputService.InputChanged:Connect(function(i)
-		if not dragging then return end
-		if i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch then
-			local d = i.Position - dragStart
-			local vp = workspace.CurrentCamera.ViewportSize
-			local targetObj = minimized and floatingIcon or main
-			local gs = targetObj.AbsoluteSize
-
-			targetObj.Position = UDim2.new(
-				0,
-				math.clamp(startPos.X.Offset + d.X, 0, vp.X - gs.X),
-				0,
-				math.clamp(startPos.Y.Offset + d.Y, 0, vp.Y - gs.Y)
-			)
-		end
-	end)
-
-	userInputService.InputEnded:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-			dragging = false
-		end
-	end)
-end
-
-runService.RenderStepped:Connect(function()
-	local off = Vector2.new(math.sin(tick() * 2.8), 0)
-	for _, g in ipairs(allGrads) do
-		g.Offset = off
-	end
-end)
+MainTab:CreateButton({
+	Name = "Teleport to Target Place",
+	Callback = function()
+		task.spawn(function()
+			teleportToTargetPlace()
+		end)
+	end,
+})
 
 -- Jalankan Auto Play otomatis saat script di-execute
-refreshAutoBtnVisual(false)
-setAutoPlay(true)
+setAutoPlay(autoPlayEnabled)
