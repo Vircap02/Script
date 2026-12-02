@@ -1,6 +1,21 @@
 local Players = game:GetService("Players")
 local TeleportService = game:GetService("TeleportService")
+
+-- Tunggu LocalPlayer & avatar spawn dulu sebelum menjalankan isi script
+while not Players.LocalPlayer do
+	task.wait(0.1)
+end
+
 local LocalPlayer = Players.LocalPlayer
+local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local hrp = char:FindFirstChild("HumanoidRootPart") or char:WaitForChild("HumanoidRootPart", 15)
+if not hrp then
+	repeat
+		task.wait(0.1)
+		char = LocalPlayer.Character
+		hrp = char and char:FindFirstChild("HumanoidRootPart")
+	until hrp
+end
 
 local coreGui = cloneref(game:GetService("CoreGui"))
 local userInputService = cloneref(game:GetService("UserInputService"))
@@ -62,33 +77,33 @@ local function isActive(token)
 end
 
 local function getRootPart()
-	local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-	return char:FindFirstChild("HumanoidRootPart") or char:WaitForChild("HumanoidRootPart", 10)
+	local currentChar = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+	return currentChar:FindFirstChild("HumanoidRootPart") or currentChar:WaitForChild("HumanoidRootPart", 10)
 end
 
 local function waitForSpawnedCharacter(token, timeout)
-	local deadline = os.clock() + (timeout or 10)
-	local char = LocalPlayer.Character
-	if not char or not char.Parent then
+	local deadline = os.clock() + (timeout or 15)
+	local currentChar = LocalPlayer.Character
+	if not currentChar or not currentChar.Parent then
 		repeat
 			if not isActive(token) then return nil end
-			char = LocalPlayer.Character
-			if char and char.Parent then break end
+			currentChar = LocalPlayer.Character
+			if currentChar and currentChar.Parent then break end
 			task.wait(0.1)
 		until os.clock() >= deadline
 	end
-	if not char or not char.Parent then return nil end
+	if not currentChar or not currentChar.Parent then return nil end
 
-	local hrp = char:FindFirstChild("HumanoidRootPart")
-	if not hrp then
+	local root = currentChar:FindFirstChild("HumanoidRootPart")
+	if not root then
 		repeat
 			if not isActive(token) then return nil end
-			hrp = char:FindFirstChild("HumanoidRootPart")
-			if hrp then break end
+			root = currentChar:FindFirstChild("HumanoidRootPart")
+			if root then break end
 			task.wait(0.1)
 		until os.clock() >= deadline
 	end
-	return hrp
+	return root
 end
 
 local function getPivotCFrame(obj)
@@ -124,11 +139,11 @@ end
 
 local function teleportTo(cf)
 	if not cf then return end
-	local hrp = getRootPart()
-	if hrp then
-		hrp.AssemblyLinearVelocity = Vector3.zero
-		hrp.AssemblyAngularVelocity = Vector3.zero
-		hrp.CFrame = cf * CFrame.new(0, 3, 0)
+	local root = getRootPart()
+	if root then
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+		root.CFrame = cf * CFrame.new(0, 3, 0)
 	end
 end
 
@@ -191,49 +206,104 @@ local function getSmelterObjects()
 	return smelter, prompt
 end
 
-local function deliverToSmelter()
-	onStatusChange("Delivering...", "Deliver")
-	local smelter, prompt = getSmelterObjects()
-	if not smelter and not prompt then
-		onStatusChange("Smelter not found", "Deliver")
-		return false
+local function parseNumericAmount(raw)
+	if typeof(raw) == "number" then
+		return raw
 	end
-	if prompt then
-		firePrompt(prompt)
-		onStatusChange("Delivered", "Deliver")
-		return true
-	else
-		onStatusChange("Smelt prompt not found", "Deliver")
-		return false
+	if typeof(raw) == "string" then
+		local cleaned = raw:gsub(",", ""):match("%-?%d+%.?%d*")
+		if cleaned then
+			return tonumber(cleaned)
+		end
 	end
+	return nil
+end
+
+local function getGoldOreCount()
+	local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+	local hud = playerGui and playerGui:FindFirstChild("HUD")
+	local goldCounters = hud and hud:FindFirstChild("GoldCounters")
+	local counter = goldCounters and goldCounters:FindFirstChild("GoldOreCounter")
+	if not counter then
+		return nil
+	end
+
+	if counter:IsA("ValueBase") then
+		return parseNumericAmount(counter.Value)
+	end
+
+	if counter:IsA("TextLabel") or counter:IsA("TextButton") or counter:IsA("TextBox") then
+		local num = parseNumericAmount(counter.Text)
+		if num ~= nil then
+			return num
+		end
+	end
+
+	for _, desc in ipairs(counter:GetDescendants()) do
+		if desc:IsA("ValueBase") then
+			local num = parseNumericAmount(desc.Value)
+			if num ~= nil then
+				return num
+			end
+		elseif desc:IsA("TextLabel") or desc:IsA("TextButton") or desc:IsA("TextBox") then
+			local num = parseNumericAmount(desc.Text)
+			if num ~= nil then
+				return num
+			end
+		end
+	end
+
+	return nil
 end
 
 local function runSmelterBypassAndCountdown(token)
 	if not isActive(token) then return end
 
 	onStatusChange("Waiting avatar spawn...", "Spawn")
-	waitForSpawnedCharacter(token, 10)
+	waitForSpawnedCharacter(token, 15)
 	if not isActive(token) then return end
 
-	-- Eksekusi 1x setelah spawn
-	deliverToSmelter()
-	if not isActive(token) then return end
+	onStatusChange("Delivering...", "Deliver")
+	local initialOre = getGoldOreCount()
+	local attempts = 0
 
-	-- Tunggu 2 detik
-	onStatusChange("Waiting 2s before retry...", "Bypass Wait")
-	local retryWaitStart = os.clock()
 	while isActive(token) do
-		local rem = 2 - (os.clock() - retryWaitStart)
-		if rem <= 0 then break end
-		task.wait(0.1)
+		attempts += 1
+		local smelter, prompt = getSmelterObjects()
+		if not smelter and not prompt then
+			onStatusChange("Smelter not found", "Deliver")
+			task.wait(0.5)
+		elseif prompt then
+			firePrompt(prompt)
+			onStatusChange(string.format("Delivering (#%d)...", attempts), "Deliver")
+		else
+			onStatusChange("Smelt prompt not found", "Deliver")
+			task.wait(0.5)
+		end
+
+		local checkStart = os.clock()
+		local decreased = false
+		while isActive(token) and (os.clock() - checkStart) < 0.8 do
+			local currentOre = getGoldOreCount()
+			if initialOre ~= nil and currentOre ~= nil and currentOre < initialOre then
+				decreased = true
+				break
+			elseif initialOre == nil and attempts >= 1 then
+				decreased = true
+				break
+			end
+			task.wait(0.1)
+		end
+
+		if decreased then
+			onStatusChange("GoldOre decreased", "Deliver")
+			break
+		end
 	end
+
 	if not isActive(token) then return end
 
-	-- Eksekusi lagi 1x
-	deliverToSmelter()
-	if not isActive(token) then return end
-
-	-- Baru masuk timer ke minigame
+	-- Masuk timer 18 detik setelah GoldOreCounter berkurang
 	onStatusChange("Waiting 18s...", "Wait")
 	local waitStart = os.clock()
 	while isActive(token) do
@@ -400,7 +470,7 @@ local function runAutoPlayCycle(token)
 	resetRecordedReveals()
 
 	onStatusChange("Waiting avatar spawn...", "Spawn")
-	waitForSpawnedCharacter(token, 10)
+	waitForSpawnedCharacter(token, 15)
 	if not isActive(token) then return end
 
 	onStatusChange("Scanning...", "Scan")
@@ -686,14 +756,14 @@ divider.BackgroundTransparency = 0.75
 divider.BorderSizePixel = 0
 divider.Parent = main
 
--- Tombol Auto Play di bawah judul (Auto ON saat execute)
-local autoPlayEnabled = true
+-- Tombol Auto Play di bawah judul
+local autoPlayEnabled = false
 local autoBtn = Instance.new("TextButton")
 autoBtn.Size = UDim2.new(1, -20, 0, 24)
 autoBtn.Position = UDim2.new(0, 10, 0, 45)
-autoBtn.BackgroundColor3 = AUTO_ON_NORMAL
-autoBtn.Text = "AUTO PLAY : ON"
-autoBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+autoBtn.BackgroundColor3 = AUTO_OFF_NORMAL
+autoBtn.Text = "AUTO PLAY : OFF"
+autoBtn.TextColor3 = Color3.fromRGB(220, 195, 255)
 autoBtn.Font = Enum.Font.GothamBlack
 autoBtn.TextSize = 10
 autoBtn.BorderSizePixel = 0
@@ -711,13 +781,15 @@ local statusLabel = Instance.new("TextLabel")
 statusLabel.Size = UDim2.new(1, -20, 0, 14)
 statusLabel.Position = UDim2.new(0, 10, 0, 72)
 statusLabel.BackgroundTransparency = 1
-statusLabel.Text = "Status: Auto started (Init)"
+statusLabel.Text = "Status: Idle (-)"
 statusLabel.Font = Enum.Font.GothamMedium
 statusLabel.TextSize = 8.5
 statusLabel.TextColor3 = Color3.fromRGB(190, 175, 215)
 statusLabel.TextXAlignment = Enum.TextXAlignment.Left
 statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
 statusLabel.Parent = main
+
+local isAutoHovered = false
 
 local function refreshAutoBtnVisual(isHover)
 	if autoPlayEnabled then
@@ -731,11 +803,16 @@ local function refreshAutoBtnVisual(isHover)
 	end
 end
 
+local function applyAutoPlayState(enabled)
+	autoPlayEnabled = enabled
+	refreshAutoBtnVisual(isAutoHovered)
+	setAutoPlay(autoPlayEnabled)
+end
+
 onStatusChange = function(statusText, stepText)
 	statusLabel.Text = string.format("Status: %s (%s)", tostring(statusText or "-"), tostring(stepText or "-"))
 end
 
-local isAutoHovered = false
 autoBtn.MouseEnter:Connect(function()
 	isAutoHovered = true
 	tweenService:Create(autoBtn, TweenInfo.new(0.15), {
@@ -759,9 +836,7 @@ autoBtn.MouseButton1Up:Connect(function()
 end)
 
 autoBtn.MouseButton1Click:Connect(function()
-	autoPlayEnabled = not autoPlayEnabled
-	refreshAutoBtnVisual(isAutoHovered)
-	setAutoPlay(autoPlayEnabled)
+	applyAutoPlayState(not autoPlayEnabled)
 end)
 
 -- Tombol Close (X) di dalam panel utama (posisi paling kanan)
@@ -851,8 +926,7 @@ closeBtn.MouseButton1Down:Connect(function()
 end)
 
 closeBtn.MouseButton1Click:Connect(function()
-	autoPlayEnabled = false
-	setAutoPlay(false)
+	applyAutoPlayState(false)
 
 	local tweenClose = tweenService:Create(main, TweenInfo.new(0.2, Enum.EasingStyle.Quint), {
 		Size = UDim2.new(0, 0, 0, 0),
@@ -951,6 +1025,13 @@ runService.RenderStepped:Connect(function()
 	end
 end)
 
--- Jalankan Auto Play otomatis saat script di-execute
-refreshAutoBtnVisual(false)
-setAutoPlay(true)
+-- Matikan dulu toggle setelah GUI muncul, tunggu 1 detik, lalu nyalakan lagi
+local function restartAutoPlayToggle()
+	applyAutoPlayState(false)
+	task.wait(1)
+	if gui and gui.Parent then
+		applyAutoPlayState(true)
+	end
+end
+
+task.spawn(restartAutoPlayToggle)
