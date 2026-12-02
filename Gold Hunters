@@ -12,6 +12,8 @@ local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 --// 「 Credits to Remote Detector 」
 local TARGET_PLACE_ID = 4655652068
 local MAX_REVEALS = 10
+local MAX_DIG_SPOTS = 10
+local DIG_STEP_DELAY = 3
 
 local AutoRunning = false
 local RunToken = 0
@@ -273,17 +275,48 @@ local function isSpotStillClaimable(digSpot, trackedPrompt)
 	return true
 end
 
-local function pickNextDigSpot(failedSpots)
+local function pickNextDigSpot(visitedSpots)
 	local digSpots = getWorkspaceByName("Dig Spot")
 	for _, spot in ipairs(digSpots) do
-		if spot and spot.Parent ~= nil and not failedSpots[spot] then
+		if spot and spot.Parent ~= nil and not visitedSpots[spot] then
 			return spot
 		end
 	end
 	return nil
 end
 
-local function focusSingleDigSpot(token, targetDig)
+local function visitSingleDigSpotWithDelay(token, targetDig, indexNum, totalNum)
+	if not targetDig or targetDig.Parent == nil then
+		return
+	end
+
+	local digCF = getPivotCFrame(targetDig)
+	if not digCF then
+		return
+	end
+
+	onStatusChange(string.format("Dig spot %d/%d...", indexNum, totalNum), "Dig")
+	teleportTo(digCF, token)
+	task.wait(0.2)
+
+	local prompt = getDigPrompt(targetDig)
+	if prompt and prompt.Parent and prompt.Enabled then
+		firePrompt(prompt)
+	end
+
+	local delayStart = os.clock()
+	while isActive(token) do
+		local elapsed = os.clock() - delayStart
+		local remaining = DIG_STEP_DELAY - elapsed
+		if remaining <= 0 then
+			break
+		end
+		onStatusChange(string.format("Dig %d/%d next in %.1fs...", indexNum, totalNum, remaining), "Dig Delay")
+		task.wait(0.25)
+	end
+end
+
+local function spamLoopDigSpot(token, targetDig)
 	if not targetDig or targetDig.Parent == nil then
 		return
 	end
@@ -294,20 +327,19 @@ local function focusSingleDigSpot(token, targetDig)
 	end
 
 	local lockedCF = digCF
-	onStatusChange("Focus 1 dig spot...", "Dig")
+	onStatusChange("Spamming dig spot...", "Spam Dig")
 	teleportTo(lockedCF, token)
-	task.wait(0.2)
+	task.wait(0.15)
 
 	local activePrompt = getDigPrompt(targetDig)
 	if activePrompt and activePrompt.Parent and activePrompt.Enabled then
 		firePrompt(activePrompt)
 	end
 
-	local lastReFire = os.clock()
-	local startFocusClock = os.clock()
+	local startSpamClock = os.clock()
 
 	while isActive(token) and isSpotStillClaimable(targetDig, activePrompt) do
-		onStatusChange("Focus 1 dig spot...", "Dig")
+		onStatusChange("Spamming dig spot...", "Spam Dig")
 
 		local updatedCF = getPivotCFrame(targetDig) or lockedCF
 		lockedCF = updatedCF
@@ -316,40 +348,53 @@ local function focusSingleDigSpot(token, targetDig)
 		local latestPrompt = getDigPrompt(targetDig)
 		if latestPrompt and latestPrompt.Parent and latestPrompt.Enabled then
 			activePrompt = latestPrompt
-			if (os.clock() - lastReFire) >= 1.0 then
-				firePrompt(latestPrompt)
-				lastReFire = os.clock()
-			end
+			firePrompt(latestPrompt)
 		else
-			task.wait(0.2)
+			task.wait(0.15)
 			if not targetDig or targetDig.Parent == nil or not getDigPrompt(targetDig) then
 				break
 			end
 		end
 
-		if (os.clock() - startFocusClock) > 25 then
+		if (os.clock() - startSpamClock) > 25 then
 			break
 		end
 
-		task.wait(0.15)
+		task.wait(0.1)
 	end
 
-	task.wait(0.25)
+	task.wait(0.2)
 end
 
 local function processDigSpots(token)
-	local failedSpots = {}
+	local visitedSpots = {}
+	local visitedCount = 0
+
+	-- Tahap 1: Kunjungi semua dig spot (maksimal 10) dengan jeda 5 detik antar dig spot
+	while isActive(token) and visitedCount < MAX_DIG_SPOTS do
+		local targetDig = pickNextDigSpot(visitedSpots)
+		if not targetDig then
+			break
+		end
+
+		visitedSpots[targetDig] = true
+		visitedCount += 1
+		visitSingleDigSpotWithDelay(token, targetDig, visitedCount, MAX_DIG_SPOTS)
+	end
+
+	-- Tahap 2: Setelah semua dig spot (maksimal 10) dikunjungi, jalankan spam loop firePrompt
+	local failedSpamSpots = {}
 	while isActive(token) do
-		local targetDig = pickNextDigSpot(failedSpots)
+		local targetDig = pickNextDigSpot(failedSpamSpots)
 		if not targetDig then
 			break
 		end
 
 		local beforeClock = os.clock()
-		focusSingleDigSpot(token, targetDig)
+		spamLoopDigSpot(token, targetDig)
 
 		if targetDig and targetDig.Parent ~= nil and (os.clock() - beforeClock) > 24 then
-			failedSpots[targetDig] = true
+			failedSpamSpots[targetDig] = true
 		end
 	end
 end
