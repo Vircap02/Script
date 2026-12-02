@@ -399,6 +399,10 @@ end
 local function runAutoPlayCycle(token)
 	resetRecordedReveals()
 
+	onStatusChange("Waiting avatar spawn...", "Spawn")
+	waitForSpawnedCharacter(token, 10)
+	if not isActive(token) then return end
+
 	onStatusChange("Scanning...", "Scan")
 	local _, scanPrompt = getScanObjects()
 	if not scanPrompt then
@@ -412,7 +416,25 @@ local function runAutoPlayCycle(token)
 		teleportTo(promptCF)
 		task.wait(0.2)
 	end
+	if not isActive(token) then return end
+
+	-- Eksekusi scan 1x setelah avatar spawn & teleport ke scan
 	firePrompt(scanPrompt)
+	if not isActive(token) then return end
+
+	-- Tunggu 2 detik lalu eksekusi scan lagi 1x
+	onStatusChange("Waiting 2s before rescan...", "Scan Bypass")
+	local scanRetryStart = os.clock()
+	while isActive(token) do
+		local rem = 2 - (os.clock() - scanRetryStart)
+		if rem <= 0 then break end
+		task.wait(0.1)
+	end
+	if not isActive(token) then return end
+
+	local _, retryScanPrompt = getScanObjects()
+	firePrompt(retryScanPrompt or scanPrompt)
+	if not isActive(token) then return end
 
 	onStatusChange("Waiting...", "Reveal")
 	local revealWaitStart = os.clock()
