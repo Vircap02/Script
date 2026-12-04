@@ -1,86 +1,455 @@
-local coreGui = cloneref(game:GetService("CoreGui"))
-local userInputService = cloneref(game:GetService("UserInputService"))
-local runService = cloneref(game:GetService("RunService"))
-local tweenService = cloneref(game:GetService("TweenService"))
-local Players = cloneref(game:GetService("Players"))
-local ReplicatedStorage = cloneref(game:GetService("ReplicatedStorage"))
-local teleportService = cloneref(game:GetService("TeleportService"))
+-- ========================================================
+--   ROBLOX AUTO-HUB GUI (WITH FILE CONFIG PERSISTENCE)
+-- ========================================================
 
--- Sistem Penyimpanan Config (Auto Save/Load untuk Putaran & Status Auto-Execute)
-local CONFIG_FILE = "VirgoboyAutoFarm_Config.json"
-local AE_FILE = "VirgoboyAutoExecute_Config.json"
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local MarketplaceService = game:GetService("MarketplaceService")
+local TweenService = game:GetService("TweenService")
+local CoreGui = game:GetService("CoreGui")
+local RunService = game:GetService("RunService")
+local TeleportService = game:GetService("TeleportService")
+local VirtualUser = game:GetService("VirtualUser")
+local HttpService = game:GetService("HttpService")
+local UserInputService = game:GetService("UserInputService")
+local GuiService = game:GetService("GuiService")
 
-local function saveConfig(val)
+local LocalPlayer = Players.LocalPlayer
+
+-- Sistem File Config (Agar tersimpan permanen di folder executor)
+local CONFIG_FILE = "AutoHubConfig.json"
+local configData = {
+    autoExecute = false,
+    rejoinMinutes = 90
+}
+
+-- Load Config jika filenya sudah ada
+if writefile and readfile and isfile and isfile(CONFIG_FILE) then
+    local success, decoded = pcall(function()
+        return HttpService:JSONDecode(readfile(CONFIG_FILE))
+    end)
+    if success and type(decoded) == "table" then
+        if decoded.autoExecute ~= nil then configData.autoExecute = decoded.autoExecute end
+        if decoded.rejoinMinutes ~= nil then configData.rejoinMinutes = decoded.rejoinMinutes end
+    end
+end
+
+-- Fungsi untuk menyimpan config ke file
+local function saveConfig()
     if writefile then
         pcall(function()
-            writefile(CONFIG_FILE, tostring(val))
+            writefile(CONFIG_FILE, HttpService:JSONEncode(configData))
         end)
     end
 end
 
-local function loadConfig()
-    if readfile and isfile and isfile(CONFIG_FILE) then
-        local success, result = pcall(function()
-            return readfile(CONFIG_FILE)
-        end)
-        if success and result then
-            return string.gsub(result, "%s+", "")
+local masterEnabled = true
+local autoExecuteEnabled = configData.autoExecute
+
+-- Data Target Reward Berdasarkan path workspace
+local REWARD_DATA = {
+    {name = "GlassReward", folder = "GlassBridge", pos = Vector3.new(0, 5, 0)},
+    {name = "MathReward", folder = "MathPuzzle", pos = Vector3.new(0, 5, 0)},
+    {name = "RainbowReward", folder = "RainbowObby", pos = Vector3.new(0, 5, 0)},
+    {name = "WallReward", folder = "WallEscape", pos = Vector3.new(0, 5, 0)}
+}
+
+local function getRewardPart(data)
+    local folder = workspace:FindFirstChild(data.folder)
+    return folder and folder:FindFirstChild(data.name)
+end
+
+local function getPartPosition(part)
+    if not part then return nil end
+    if part:IsA("BasePart") then
+        return part.Position + Vector3.new(0, 5, 0)
+    elseif part:IsA("Model") then
+        local pivot = part:GetPivot()
+        return pivot.Position + Vector3.new(0, 5, 0)
+    end
+    return nil
+end
+
+-- Helper mengecek apakah GuiObject benar-benar terlihat di layar
+local function isGuiVisible(obj)
+    local current = obj
+    while current and current ~= LocalPlayer:FindFirstChild("PlayerGui") do
+        if current:IsA("ScreenGui") then
+            if not current.Enabled then return false end
+        elseif current:IsA("GuiObject") then
+            if not current.Visible then return false end
+        end
+        current = current.Parent
+    end
+    return true
+end
+
+-- Helper mencari FreeButton di PlayerGui.MainGui.Frames.ChestReward.FreeButton
+local function getFreeClaimButton()
+    local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+    if not playerGui then return nil end
+
+    local mainGui = playerGui:FindFirstChild("MainGui")
+    local frames = mainGui and mainGui:FindFirstChild("Frames")
+    local chestReward = frames and frames:FindFirstChild("ChestReward")
+    local freeBtn = chestReward and chestReward:FindFirstChild("FreeButton")
+
+    if freeBtn and freeBtn:IsA("GuiButton") and isGuiVisible(freeBtn) then
+        return freeBtn
+    end
+    return nil
+end
+
+-- Helper klik tombol GUI secara otomatis (mendukung getconnections, firesignal, dan VirtualUser)
+local function autoClickGuiButton(btn)
+    if not btn or not btn:IsA("GuiButton") then return false end
+
+    local clicked = false
+
+    -- 1. Trigger koneksi event klik jika executor mendukung getconnections
+    if getconnections then
+        for _, eventName in ipairs({ "MouseButton1Click", "Activated", "MouseButton1Down", "MouseButton1Up" }) do
+            local ok, conns = pcall(function()
+                return getconnections(btn[eventName])
+            end)
+            if ok and type(conns) == "table" then
+                for _, conn in ipairs(conns) do
+                    pcall(function()
+                        if conn.Fire then
+                            conn:Fire()
+                            clicked = true
+                        end
+                    end)
+                end
+            end
         end
     end
-    return "1"
-end
 
-local function saveAEConfig(state)
-    if writefile then
+    -- 2. Fallback firesignal jika tersedia
+    if firesignal then
         pcall(function()
-            writefile(AE_FILE, tostring(state))
+            firesignal(btn.MouseButton1Click)
+            clicked = true
+        end)
+        pcall(function()
+            firesignal(btn.Activated)
+            clicked = true
         end)
     end
+
+    -- 3. Fallback klik koordinat layar menggunakan VirtualUser
+    pcall(function()
+        local absPos = btn.AbsolutePosition
+        local absSize = btn.AbsoluteSize
+        local inset = GuiService:GetGuiInset()
+        if absSize.X > 0 and absSize.Y > 0 then
+            local x = absPos.X + (absSize.X / 2)
+            local y = absPos.Y + (absSize.Y / 2) + inset.Y
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton1(Vector2.new(x, y))
+            clicked = true
+        end
+    end)
+
+    return clicked
 end
 
-local function loadAEConfig()
-    if readfile and isfile and isfile(AE_FILE) then
-        local success, result = pcall(function()
-            return readfile(AE_FILE)
+-- Helper mencari remote playtime secara tangguh
+local function getPlaytimeRemote()
+    local services = ReplicatedStorage:FindFirstChild("Packages")
+        and ReplicatedStorage.Packages:FindFirstChild("Knit")
+        and ReplicatedStorage.Packages.Knit:FindFirstChild("Services")
+
+    if services then
+        for _, serviceName in ipairs({ "PlaytimeRewardsService", "PlaytimeService", "PlaytimeRewardService" }) do
+            local svc = services:FindFirstChild(serviceName)
+            if svc then
+                for _, folderName in ipairs({ "RF", "RE" }) do
+                    local folder = svc:FindFirstChild(folderName)
+                    if folder then
+                        for _, remoteName in ipairs({ "Claim", "ClaimReward", "ClaimPlaytime", "ClaimFree" }) do
+                            local rem = folder:FindFirstChild(remoteName)
+                            if rem and (rem:IsA("RemoteFunction") or rem:IsA("RemoteEvent")) then
+                                return rem
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+        if (obj:IsA("RemoteFunction") or obj:IsA("RemoteEvent"))
+            and string.find(string.lower(obj.Name), "claim")
+            and obj.Parent
+            and string.find(string.lower(obj.Parent.Parent and obj.Parent.Parent.Name or obj.Parent.Name), "playtime") then
+            return obj
+        end
+    end
+
+    return nil
+end
+
+local TARGET_POSITION = Vector3.new(0, 0, 0)
+local MAX_DISTANCE = 15 -- Batas jarak maksimal (dalam stud) sebelum ditarik balik
+
+-- Durasi Rejoin Timer (mengambil dari config file)
+local REJOIN_TIME = configData.rejoinMinutes * 60
+local timeRemaining = REJOIN_TIME
+
+-- References Remotes & Services
+local KnitServices = ReplicatedStorage:WaitForChild("Packages", 5) 
+    and ReplicatedStorage.Packages:WaitForChild("Knit", 5) 
+    and ReplicatedStorage.Packages.Knit:WaitForChild("Services", 5)
+
+local PlaytimeRemote = getPlaytimeRemote()
+
+-- Fungsi Helper untuk Rejoin / Teleport dengan Auto Execute
+local function safeTeleport()
+    saveConfig() -- Simpan sebelum teleport
+    
+    if autoExecuteEnabled and queue_on_teleport then
+        pcall(function()
+            queue_on_teleport([[
+                task.wait(3)
+                loadstring(game:HttpGet("https://raw.githubusercontent.com/Vircap02/Script/refs/heads/main/Sit%20For%20UGC"))()
+            ]])
         end)
-        if success and result then
-            local cleaned = string.gsub(result, "%s+", "")
-            if cleaned == "true" then return true end
-            if cleaned == "false" then return false end
-        end
     end
-    return false -- Default OFF agar tidak auto-rejoin / auto-exec tanpa izin
+    TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
 end
 
--- 1. Variabel & Status Auto-Execute (Queue)
-local autoExecuteEnabled = loadAEConfig()
-local queueFunction = (syn and syn.queue_on_teleport) or queue_on_teleport or qequeue_on_teleport or (fluxus and fluxus.queue_on_teleport)
-local clearQueueFunction = (syn and syn.clear_teleport_queue) or clear_teleport_queue or (fluxus and fluxus.clear_teleport_queue)
+-- ========================================================
+--                    LOGIKA WORKER (MASTER)
+-- ========================================================
 
-local function updateQueueState()
-    if autoExecuteEnabled then
-        if queueFunction then
+-- Penjaga posisi agar tidak keluar jauh dari target aktif
+task.spawn(function()
+    while true do
+        if masterEnabled and TARGET_POSITION ~= Vector3.new(0,0,0) then
             pcall(function()
-                queueFunction([[
-                    loadstring(game:HttpGet("https://raw.githubusercontent.com/Vircap02/Script/refs/heads/main/Stand%20For%20UGC"))()
-                ]])
+                local character = LocalPlayer.Character
+                local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+                if rootPart then
+                    local distance = (rootPart.Position - TARGET_POSITION).Magnitude
+                    if distance > MAX_DISTANCE then
+                        rootPart.CFrame = CFrame.new(TARGET_POSITION)
+                    end
+                end
             end)
         end
-    else
-        if clearQueueFunction then
-            pcall(function()
-                clearQueueFunction()
-            end)
+        task.wait(1)
+    end
+end)
+
+-- Auto-click watcher khusus FreeButton jika muncul kapan saja
+task.spawn(function()
+    while true do
+        if masterEnabled then
+            local freeBtn = getFreeClaimButton()
+            if freeBtn then
+                autoClickGuiButton(freeBtn)
+                task.wait(0.25)
+            else
+                task.wait(0.3)
+            end
+        else
+            task.wait(1)
         end
     end
-end
+end)
 
--- Jalankan pengecekan queue awal sesuai config
-updateQueueState()
+-- 1. Auto Free Rewards (Mengecek folder target di workspace, Teleport, dan Auto Click FreeButton jika muncul)
+task.spawn(function()
+    while true do
+        if masterEnabled then
+            for _, data in ipairs(REWARD_DATA) do
+                if not masterEnabled then break end
+                
+                local targetPart = getRewardPart(data)
+                local targetPos = getPartPosition(targetPart) or data.pos
+                
+                if targetPart then
+                    TARGET_POSITION = targetPos
+                    
+                    -- Teleport karakter ke posisi reward tersebut
+                    pcall(function()
+                        local character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+                        local rootPart = character:WaitForChild("HumanoidRootPart", 5)
+                        if rootPart then
+                            rootPart.CFrame = CFrame.new(TARGET_POSITION)
+                        end
+                    end)
+                    
+                    task.wait(0.5) -- Jeda stabilisasi posisi setelah teleport
 
--- Catatan: AutoRefund dihapus dari eksekusi otomatis di awal agar tidak memicu script/rejoin tersembunyi.
--- Jika tetap membutuhkannya, jalankan secara manual.
+                    -- Cek kemunculan FreeButton dan klik otomatis jika muncul
+                    for i = 1, 5 do
+                        if not masterEnabled then break end
+                        local freeBtn = getFreeClaimButton()
+                        if freeBtn then
+                            autoClickGuiButton(freeBtn)
+                        end
+                        task.wait(0.25)
+                    end
+                end
+                
+                task.wait(1) -- Jeda sebelum lanjut ke target berikutnya
+            end
+            
+            -- Setelah 4 target selesai diproses dalam 1 putaran, tunggu cooldown 5 menit (300 detik)
+            print("[AutoHub] Semua target selesai diproses. Memulai cooldown 6 menit...")
+            local elapsed = 0
+            while elapsed < 370 do
+                if not masterEnabled then break end
+                task.wait(1)
+                elapsed = elapsed + 1
+            end
+        else
+            task.wait(1)
+        end
+    end
+end)
 
+-- 2. Auto Playtime Rewards (Slot 1 sampai 9)
+task.spawn(function()
+    local maxRewards = 9
+    local loggedMissing = false
+
+    while true do
+        if masterEnabled then
+            local remote = PlaytimeRemote or getPlaytimeRemote()
+            if remote then
+                PlaytimeRemote = remote
+                loggedMissing = false
+
+                for i = 1, maxRewards do
+                    if not masterEnabled then break end
+                    local ok, err = pcall(function()
+                        if remote:IsA("RemoteFunction") then
+                            remote:InvokeServer(i)
+                        elseif remote:IsA("RemoteEvent") then
+                            remote:FireServer(i)
+                        end
+                    end)
+                    if not ok then
+                        warn("[AutoHub] Playtime claim error slot " .. tostring(i) .. ": " .. tostring(err))
+                    end
+                    task.wait(0.15)
+                end
+            else
+                if not loggedMissing then
+                    warn("[AutoHub] Remote Playtime tidak ditemukan di ReplicatedStorage.")
+                    loggedMissing = true
+                end
+            end
+        end
+        task.wait(5)
+    end
+end)
+
+-- 3. Auto Spin Game (Sesuai Permintaan)
+task.spawn(function()
+    while true do
+        if masterEnabled then
+            pcall(function()
+                game:GetService("ReplicatedStorage"):WaitForChild("Packages"):WaitForChild("Knit"):WaitForChild("Services"):WaitForChild("WheelService"):WaitForChild("RF"):WaitForChild("Spin"):InvokeServer()
+            end)
+        end
+        task.wait(2)
+    end
+end)
+
+-- 4. Auto Touch Interests (Tanpa Teleport)
+local fireTouch = firetouchinterests or firetouchinterest or (syn and syn.firetouchinterests)
+task.spawn(function()
+    while true do
+        if masterEnabled then
+            local character = LocalPlayer.Character
+            local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+
+            if rootPart then
+                for _, data in ipairs(REWARD_DATA) do
+                    if not masterEnabled then break end
+                    local targetObj = getRewardPart(data)
+                    if targetObj then
+                        local partsToTouch = {}
+                        if targetObj:IsA("BasePart") then
+                            table.insert(partsToTouch, targetObj)
+                        elseif targetObj:IsA("Model") then
+                            for _, desc in ipairs(targetObj:GetDescendants()) do
+                                if desc:IsA("BasePart") then
+                                    table.insert(partsToTouch, desc)
+                                end
+                            end
+                        end
+
+                        for _, part in ipairs(partsToTouch) do
+                            pcall(function()
+                                if fireTouch then
+                                    fireTouch(rootPart, part, 0)
+                                    task.wait(0.01)
+                                    fireTouch(rootPart, part, 1)
+                                elseif part:FindFirstChildOfClass("TouchInterest") and firetouchinterest then
+                                    firetouchinterest(rootPart, part, 0)
+                                    firetouchinterest(rootPart, part, 1)
+                                else
+                                    for _, conn in pairs(getconnections(part.Touched)) do
+                                        conn:Fire(rootPart)
+                                    end
+                                end
+                            end)
+                        end
+                    end
+                end
+            end
+        end
+        task.wait(0.3)
+    end
+end)
+
+-- 5. Anti-Fling
+RunService.Stepped:Connect(function()
+    if masterEnabled then
+        pcall(function()
+            local character = LocalPlayer.Character
+            if character then
+                for _, part in ipairs(character:GetDescendants()) do
+                    if part:IsA("BasePart") then
+                        part.CanCollide = false
+                        if part.AssemblyLinearVelocity.Magnitude > 100 or part.AssemblyAngularVelocity.Magnitude > 100 then
+                            part.AssemblyLinearVelocity = Vector3.zero
+                            part.AssemblyAngularVelocity = Vector3.zero
+                        end
+                    end
+                end
+            end
+        end)
+    end
+end)
+
+-- 6. Auto Steal / Anti-Steal Logic
+RunService.Stepped:Connect(function()
+    if masterEnabled then
+        pcall(function()
+            local char = LocalPlayer.Character
+            if char then
+                for _, part in ipairs(char:GetChildren()) do
+                    if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+                        part.CanTouch = false
+                    end
+                end
+            end
+        end)
+    end
+end)
+
+-- ========================================================
+--                    DESAIN SCREEN GUI (BARU)
+-- ========================================================
+
+local coreGui = cloneref(CoreGui)
 if coreGui:FindFirstChild("AceSniperUI") then
     coreGui.AceSniperUI:Destroy()
 end
@@ -88,17 +457,9 @@ end
 -- Warna Tema Halloween (Hitam Malam, Oranye Labu, Ungu Mistis)
 local COL_BG = Color3.fromRGB(15, 12, 22)
 local MIN_NORMAL = Color3.fromRGB(45, 25, 15)
+local MIN_HOVER = Color3.fromRGB(70, 35, 18)
 local CLOSE_NORMAL = Color3.fromRGB(45, 15, 15)
-local REJOIN_NORMAL = Color3.fromRGB(20, 35, 45)
-local REJOIN_HOVER = Color3.fromRGB(30, 55, 75)
-
--- Warna Tombol Toggle AE
-local AE_OFF_COLOR = Color3.fromRGB(45, 15, 15)
-local AE_ON_COLOR = Color3.fromRGB(15, 45, 25)
-
--- Warna Tombol Toggle Farm
-local TOGGLE_OFF = Color3.fromRGB(35, 20, 45)
-local TOGGLE_ON = Color3.fromRGB(220, 100, 0)
+local CLOSE_HOVER = Color3.fromRGB(80, 20, 20)
 
 local STROKE_CS = ColorSequence.new({
     ColorSequenceKeypoint.new(0, Color3.fromRGB(40, 15, 60)),
@@ -132,7 +493,7 @@ gui.Name = "AceSniperUI"
 gui.ResetOnSpawn = false
 gui.Parent = coreGui
 
-local FULL_W, FULL_H = 290, 128
+local FULL_W, FULL_H = 290, 360
 local MINI_W, MINI_H = 42, 42
 
 local main = Instance.new("Frame")
@@ -157,10 +518,10 @@ logoImg.Image = "rbxassetid://134667732794034"
 logoImg.Parent = main
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -148, 0, 16)
+title.Size = UDim2.new(1, -96, 0, 16)
 title.Position = UDim2.new(0, 40, 0, 8)
 title.BackgroundTransparency = 1
-title.Text = "STAND FOR UGC"
+title.Text = "✨ MASTER AUTO HUB ✨"
 title.Font = Enum.Font.GothamBlack
 title.TextSize = 11.5
 title.TextColor3 = Color3.fromRGB(255, 140, 0)
@@ -176,7 +537,7 @@ tGrad.Color = ColorSequence.new({
 tGrad.Parent = title
 
 local desc = Instance.new("TextLabel")
-desc.Size = UDim2.new(1, -148, 0, 10)
+desc.Size = UDim2.new(1, -96, 0, 10)
 desc.Position = UDim2.new(0, 40, 0, 22)
 desc.BackgroundTransparency = 1
 desc.Text = "Made By Virgoboy"
@@ -185,71 +546,6 @@ desc.TextSize = 8.5
 desc.TextColor3 = Color3.fromRGB(180, 130, 220)
 desc.TextXAlignment = Enum.TextXAlignment.Left
 desc.Parent = main
-
--- Status Awal Langsung ON saat script dieksekusi
-local isRunning = true
-local farmThread = nil
-local playtimeThread = nil
-
-local toggleBtn = Instance.new("TextButton")
-toggleBtn.Size = UDim2.new(1, -20, 0, 24)
-toggleBtn.Position = UDim2.new(0, 10, 0, 40)
-toggleBtn.BackgroundColor3 = TOGGLE_ON
-toggleBtn.Text = "AUTO FARM ALL : ON"
-toggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-toggleBtn.Font = Enum.Font.GothamBold
-toggleBtn.TextSize = 10
-toggleBtn.BorderSizePixel = 0
-toggleBtn.AutoButtonColor = false
-toggleBtn.Parent = main
-Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 5)
-animStroke(toggleBtn, 1)
-
-local toggleScale = Instance.new("UIScale")
-toggleScale.Scale = 1
-toggleScale.Parent = toggleBtn
-
--- Input Text untuk Atur Jumlah Putaran Auto Rejoin
-local inputLabel = Instance.new("TextLabel")
-inputLabel.Size = UDim2.new(0, 140, 0, 22)
-inputLabel.Position = UDim2.new(0, 10, 0, 70)
-inputLabel.BackgroundTransparency = 1
-inputLabel.Text = "Rejoin tiap (putaran):"
-inputLabel.Font = Enum.Font.GothamMedium
-inputLabel.TextSize = 9.5
-inputLabel.TextColor3 = Color3.fromRGB(200, 180, 240)
-inputLabel.TextXAlignment = Enum.TextXAlignment.Left
-inputLabel.Parent = main
-
-local rejoinInput = Instance.new("TextBox")
-rejoinInput.Size = UDim2.new(0, 120, 0, 22)
-rejoinInput.Position = UDim2.new(1, -130, 0, 70)
-rejoinInput.BackgroundColor3 = Color3.fromRGB(25, 18, 35)
-rejoinInput.Text = loadConfig()
-rejoinInput.Font = Enum.Font.GothamBold
-rejoinInput.TextSize = 10
-rejoinInput.TextColor3 = Color3.fromRGB(255, 255, 255)
-rejoinInput.ClearTextOnFocus = false
-rejoinInput.BorderSizePixel = 0
-rejoinInput.Parent = main
-Instance.new("UICorner", rejoinInput).CornerRadius = UDim.new(0, 5)
-animStroke(rejoinInput, 1)
-
-rejoinInput.FocusLost:Connect(function()
-    saveConfig(rejoinInput.Text)
-end)
-
--- Label Status / Timer
-local statusLabel = Instance.new("TextLabel")
-statusLabel.Size = UDim2.new(1, -20, 0, 14)
-statusLabel.Position = UDim2.new(0, 10, 0, 102)
-statusLabel.BackgroundTransparency = 1
-statusLabel.Text = "Status: Memulai..."
-statusLabel.Font = Enum.Font.GothamMedium
-statusLabel.TextSize = 9
-statusLabel.TextColor3 = Color3.fromRGB(180, 150, 220)
-statusLabel.TextXAlignment = Enum.TextXAlignment.Center
-statusLabel.Parent = main
 
 -- Tombol Close (X)
 local closeBtn = Instance.new("TextButton")
@@ -266,45 +562,15 @@ closeBtn.Parent = main
 Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 5)
 animStroke(closeBtn, 1)
 
--- Tombol Rejoin Manual (R)
-local rejoinBtn = Instance.new("TextButton")
-rejoinBtn.Size = UDim2.new(0, 22, 0, 22)
-rejoinBtn.Position = UDim2.new(1, -56, 0, 8)
-rejoinBtn.BackgroundColor3 = REJOIN_NORMAL
-rejoinBtn.Text = "R"
-rejoinBtn.TextColor3 = Color3.fromRGB(100, 200, 255)
-rejoinBtn.Font = Enum.Font.GothamBlack
-rejoinBtn.TextSize = 11
-rejoinBtn.BorderSizePixel = 0
-rejoinBtn.AutoButtonColor = false
-rejoinBtn.Parent = main
-Instance.new("UICorner", rejoinBtn).CornerRadius = UDim.new(0, 5)
-animStroke(rejoinBtn, 1)
-
-local rejoinScale = Instance.new("UIScale")
-rejoinScale.Scale = 1
-rejoinScale.Parent = rejoinBtn
-
--- Tombol Toggle Auto-Execute & Auto-Rejoin (AE)
-local aeBtn = Instance.new("TextButton")
-aeBtn.Size = UDim2.new(0, 22, 0, 22)
-aeBtn.Position = UDim2.new(1, -82, 0, 8)
-aeBtn.BackgroundColor3 = autoExecuteEnabled and AE_ON_COLOR or AE_OFF_COLOR
-aeBtn.Text = "AE"
-aeBtn.TextColor3 = autoExecuteEnabled and Color3.fromRGB(100, 255, 150) or Color3.fromRGB(255, 100, 100)
-aeBtn.Font = Enum.Font.GothamBlack
-aeBtn.TextSize = 9
-aeBtn.BorderSizePixel = 0
-aeBtn.AutoButtonColor = false
-aeBtn.Parent = main
-Instance.new("UICorner", aeBtn).CornerRadius = UDim.new(0, 5)
-animStroke(aeBtn, 1)
+local closeScale = Instance.new("UIScale")
+closeScale.Scale = 1
+closeScale.Parent = closeBtn
 
 -- Tombol Minimize (-)
 local minimized = false
 local minBtn = Instance.new("TextButton")
 minBtn.Size = UDim2.new(0, 22, 0, 22)
-minBtn.Position = UDim2.new(1, -108, 0, 8)
+minBtn.Position = UDim2.new(1, -56, 0, 8)
 minBtn.BackgroundColor3 = MIN_NORMAL
 minBtn.Text = "-"
 minBtn.TextColor3 = Color3.fromRGB(255, 200, 100)
@@ -316,6 +582,11 @@ minBtn.Parent = main
 Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 5)
 animStroke(minBtn, 1)
 
+local minScale = Instance.new("UIScale")
+minScale.Scale = 1
+minScale.Parent = minBtn
+
+-- Pop-up ikon kecil saat minimize
 local floatingIcon = Instance.new("ImageButton")
 floatingIcon.Size = UDim2.new(0, MINI_W, 0, MINI_H)
 floatingIcon.Position = main.Position
@@ -330,223 +601,44 @@ floatingIcon.Parent = gui
 Instance.new("UICorner", floatingIcon).CornerRadius = UDim.new(0, 10)
 animStroke(floatingIcon, 1.5)
 
--- ==========================================
--- FUNGSI KONTROL TOMBOL (AE & REJOIN)
--- ==========================================
-aeBtn.MouseButton1Click:Connect(function()
-    autoExecuteEnabled = not autoExecuteEnabled
-    saveAEConfig(autoExecuteEnabled)
-    updateQueueState() -- Langsung pasang atau hapus queue sesuai status terbaru
-    
-    if autoExecuteEnabled then
-        aeBtn.BackgroundColor3 = AE_ON_COLOR
-        aeBtn.TextColor3 = Color3.fromRGB(100, 255, 150)
-        statusLabel.Text = "Auto-Exec & Rejoin: ON"
-    else
-        aeBtn.BackgroundColor3 = AE_OFF_COLOR
-        aeBtn.TextColor3 = Color3.fromRGB(255, 100, 100)
-        statusLabel.Text = "Auto-Exec & Rejoin: OFF"
-    end
-    task.delay(1.5, function()
-        if statusLabel.Text:find("Auto%-Exec") then
-            statusLabel.Text = isRunning and "Status: Berjalan" or "Status: Idle"
-        end
-    end)
+-- Interaksi Tombol Minimize & Close
+minBtn.MouseEnter:Connect(function()
+    TweenService:Create(minBtn, TweenInfo.new(0.15), {BackgroundColor3 = MIN_HOVER}):Play()
+end)
+minBtn.MouseLeave:Connect(function()
+    TweenService:Create(minBtn, TweenInfo.new(0.15), {BackgroundColor3 = MIN_NORMAL}):Play()
+end)
+closeBtn.MouseEnter:Connect(function()
+    TweenService:Create(closeBtn, TweenInfo.new(0.15), {BackgroundColor3 = CLOSE_HOVER}):Play()
+end)
+closeBtn.MouseLeave:Connect(function()
+    TweenService:Create(closeBtn, TweenInfo.new(0.15), {BackgroundColor3 = CLOSE_NORMAL}):Play()
 end)
 
-local player = Players.LocalPlayer
-
-local function triggerRejoin()
-    updateQueueState() -- Pastikan queue sesuai status AE saat ini sebelum teleport
-    pcall(function()
-        teleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, player)
+closeBtn.MouseButton1Click:Connect(function()
+    local tweenClose = TweenService:Create(main, TweenInfo.new(0.2, Enum.EasingStyle.Quint), {
+        Size = UDim2.new(0, 0, 0, 0),
+        BackgroundTransparency = 1
+    })
+    tweenClose:Play()
+    tweenClose.Completed:Connect(function()
+        gui:Destroy()
     end)
-    task.wait(2)
-    pcall(function()
-        teleportService:Teleport(game.PlaceId, player)
-    end)
-end
-
-rejoinBtn.MouseEnter:Connect(function()
-    tweenService:Create(rejoinBtn, TweenInfo.new(0.15), {BackgroundColor3 = REJOIN_HOVER}):Play()
-end)
-
-rejoinBtn.MouseLeave:Connect(function()
-    tweenService:Create(rejoinBtn, TweenInfo.new(0.15), {BackgroundColor3 = REJOIN_NORMAL}):Play()
-end)
-
-rejoinBtn.MouseButton1Down:Connect(function()
-    tweenService:Create(rejoinScale, TweenInfo.new(0.07, Enum.EasingStyle.Linear), {Scale = 0.93}):Play()
-    task.delay(0.07, function()
-        tweenService:Create(rejoinScale, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
-    end)
-end)
-
-rejoinBtn.MouseButton1Click:Connect(function()
-    statusLabel.Text = "Rejoining manual..."
-    task.wait(0.5)
-    triggerRejoin()
-end)
-
--- ==========================================
--- LOGIKA UTAMA + AUTO REJOINS
--- ==========================================
-local COOLDOWN_TIME = 430 -- 7 menit 10 detik per putaran
-
-local function startFarm()
-    if farmThread then task.cancel(farmThread) end
-    farmThread = task.spawn(function()
-        local ClaimFreeRF = ReplicatedStorage:WaitForChild("Packages")
-            :WaitForChild("Knit")
-            :WaitForChild("Services")
-            :WaitForChild("ChestRewardService")
-            :WaitForChild("RF")
-            :WaitForChild("ClaimFree")
-
-        local rewardLocations = {
-            {name = "GlassBridge", part = workspace:WaitForChild("GlassBridge"):WaitForChild("GlassReward")},
-            {name = "MathPuzzle",  part = workspace:WaitForChild("MathPuzzle"):WaitForChild("MathReward")},
-            {name = "RainbowObby", part = workspace:WaitForChild("RainbowObby"):WaitForChild("RainbowReward")},
-            {name = "WallEscape",  part = workspace:WaitForChild("WallEscape"):WaitForChild("WallReward")},
-        }
-
-        local completedCycles = 0
-
-        while isRunning do
-            local character = player.Character or player.CharacterAdded:Wait()
-            local rootPart = character:WaitForChild("HumanoidRootPart", 5)
-
-            if rootPart and isRunning then
-                local cycleStartTime = os.clock()
-                
-                -- 1. Teleport & Klaim Semua Reward
-                for index, location in ipairs(rewardLocations) do
-                    if not isRunning then break end
-                    
-                    local targetPart = location.part
-                    if targetPart then
-                        statusLabel.Text = "Teleport ke: " .. location.name
-                        rootPart.CFrame = targetPart.CFrame + Vector3.new(0, 3, 0)
-                        task.wait(0.3)
-
-                        for id = 1, 99 do
-                            if not isRunning then break end
-                            pcall(function()
-                                ClaimFreeRF:InvokeServer(id)
-                            end)
-                            task.wait(0.02)
-                        end
-                    end
-
-                    if index < #rewardLocations and isRunning then
-                        task.wait()
-                    end
-                end
-
-                completedCycles = completedCycles + 1
-
-                -- 2. Tunggu Timer Habis
-                while isRunning do
-                    local elapsedTime = os.clock() - cycleStartTime
-                    local remainingTime = COOLDOWN_TIME - elapsedTime
-                    
-                    if remainingTime <= 0 then
-                        break
-                    end
-                    
-                    local targetCycles = tonumber(rejoinInput.Text) or 1
-                    local mins = math.floor(remainingTime / 60)
-                    local secs = math.floor(remainingTime % 60)
-                    statusLabel.Text = string.format("Putaran %d/%d | Sisa: %02d:%02d", completedCycles, targetCycles, mins, secs)
-                    task.wait(0.5)
-                end
-
-                if not isRunning then break end
-
-                -- 3. Setelah Timer Habis, Rejoin HANYA jika AE aktif & target putaran tercapai
-                local targetCycles = tonumber(rejoinInput.Text) or 1
-                if autoExecuteEnabled and completedCycles >= targetCycles then
-                    statusLabel.Text = "Timer habis! Rejoining..."
-                    task.wait(1)
-                    triggerRejoin()
-                    break
-                end
-            else
-                statusLabel.Text = "Menunggu Karakter..."
-                task.wait(1)
-            end
-        end
-    end)
-
-    if playtimeThread then task.cancel(playtimeThread) end
-    playtimeThread = task.spawn(function()
-        local PlaytimeRF = ReplicatedStorage:WaitForChild("Packages")
-            :WaitForChild("Knit")
-            :WaitForChild("Services")
-            :WaitForChild("PlaytimeRewardsService")
-            :WaitForChild("RF")
-            :WaitForChild("Claim")
-
-        while isRunning do
-            for i = 1, 8 do
-                if not isRunning then break end
-                pcall(function()
-                    PlaytimeRF:InvokeServer(i)
-                end)
-                task.wait()
-            end
-            
-            for _ = 1, 10 do
-                if not isRunning then break end
-                task.wait()
-            end
-        end
-    end)
-end
-
-local function stopFarm()
-    isRunning = false
-    if farmThread then
-        task.cancel(farmThread)
-        farmThread = nil
-    end
-    if playtimeThread then
-        task.cancel(playtimeThread)
-        playtimeThread = nil
-    end
-    statusLabel.Text = "Status: Idle"
-end
-
-toggleBtn.MouseButton1Down:Connect(function()
-    tweenService:Create(toggleScale, TweenInfo.new(0.07, Enum.EasingStyle.Linear), {Scale = 0.96}):Play()
-    task.delay(0.07, function()
-        tweenService:Create(toggleScale, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
-    end)
-end)
-
-toggleBtn.MouseButton1Click:Connect(function()
-    isRunning = not isRunning
-    
-    if isRunning then
-        tweenService:Create(toggleBtn, TweenInfo.new(0.2), {BackgroundColor3 = TOGGLE_ON}):Play()
-        toggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        toggleBtn.Text = "AUTO FARM ALL : ON"
-        startFarm()
-    else
-        stopFarm()
-        tweenService:Create(toggleBtn, TweenInfo.new(0.2), {BackgroundColor3 = TOGGLE_OFF}):Play()
-        toggleBtn.TextColor3 = Color3.fromRGB(220, 200, 255)
-        toggleBtn.Text = "AUTO FARM ALL : OFF"
-    end
 end)
 
 minBtn.MouseButton1Click:Connect(function()
     minimized = true
     floatingIcon.Position = main.Position
-    local tweenOut = tweenService:Create(main, TweenInfo.new(0.2, Enum.EasingStyle.Quint), {Size = UDim2.new(0, MINI_W, 0, MINI_H), BackgroundTransparency = 1})
+    local tweenOut = TweenService:Create(main, TweenInfo.new(0.2, Enum.EasingStyle.Quint), {
+        Size = UDim2.new(0, MINI_W, 0, MINI_H),
+        BackgroundTransparency = 1
+    })
     tweenOut:Play()
     tweenOut.Completed:Connect(function()
-        if minimized then main.Visible = false floatingIcon.Visible = true end
+        if minimized then
+            main.Visible = false
+            floatingIcon.Visible = true
+        end
     end)
 end)
 
@@ -557,19 +649,226 @@ floatingIcon.MouseButton1Click:Connect(function()
     floatingIcon.Visible = false
     main.Size = UDim2.new(0, MINI_W, 0, MINI_H)
     main.BackgroundTransparency = 1
-    local tweenIn = tweenService:Create(main, TweenInfo.new(0.3, Enum.EasingStyle.Quint), {Size = UDim2.new(0, FULL_W, 0, FULL_H), BackgroundTransparency = 0.15})
+    
+    local tweenIn = TweenService:Create(main, TweenInfo.new(0.3, Enum.EasingStyle.Quint), {
+        Size = UDim2.new(0, FULL_W, 0, FULL_H),
+        BackgroundTransparency = 0.15
+    })
     tweenIn:Play()
 end)
 
-closeBtn.MouseButton1Click:Connect(function()
-    stopFarm()
-    local tweenClose = tweenService:Create(main, TweenInfo.new(0.2, Enum.EasingStyle.Quint), {Size = UDim2.new(0, 0, 0, 0), BackgroundTransparency = 1})
-    tweenClose:Play()
-    tweenClose.Completed:Connect(function() gui:Destroy() end)
+-- Container untuk Tombol-Tombol Fitur Hub
+local Container = Instance.new("ScrollingFrame")
+Container.Size = UDim2.new(1, -20, 1, -52)
+Container.Position = UDim2.new(0, 10, 0, 42)
+Container.BackgroundTransparency = 1
+Container.BorderSizePixel = 0
+Container.CanvasSize = UDim2.new(0, 0, 0, 310)
+Container.ScrollBarThickness = 3
+Container.Parent = main
+
+local UIListLayout = Instance.new("UIListLayout")
+UIListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+UIListLayout.Padding = UDim.new(0, 6)
+UIListLayout.Parent = Container
+
+-- 1. Tombol Master Toggle
+local MasterButton = Instance.new("TextButton")
+MasterButton.Size = UDim2.new(1, 0, 0, 34)
+MasterButton.BackgroundColor3 = Color3.fromRGB(220, 100, 0)
+MasterButton.Text = "<b>MASTER: ON</b>"
+MasterButton.RichText = true
+MasterButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+MasterButton.TextSize = 12
+MasterButton.Font = Enum.Font.GothamBold
+MasterButton.AutoButtonColor = false
+MasterButton.Parent = Container
+
+Instance.new("UICorner", MasterButton).CornerRadius = UDim.new(0, 8)
+local MasterStroke = animStroke(MasterButton, 1)
+
+MasterButton.MouseButton1Click:Connect(function()
+    masterEnabled = not masterEnabled
+    local targetBg = masterEnabled and Color3.fromRGB(220, 100, 0) or Color3.fromRGB(45, 30, 60)
+    local targetText = masterEnabled and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(180, 160, 200)
+    MasterButton.Text = masterEnabled and "<b>MASTER: ON</b>" or "<b>MASTER: OFF</b>"
+    TweenService:Create(MasterButton, TweenInfo.new(0.2), {BackgroundColor3 = targetBg, TextColor3 = targetText}):Play()
 end)
 
+-- 2. Tombol Auto Execute Toggle
+local AutoExecButton = Instance.new("TextButton")
+AutoExecButton.Size = UDim2.new(1, 0, 0, 34)
+AutoExecButton.BackgroundColor3 = autoExecuteEnabled and Color3.fromRGB(40, 140, 60) or Color3.fromRGB(45, 30, 60)
+AutoExecButton.Text = autoExecuteEnabled and "<b>AUTO EXECUTE: ON</b>" or "<b>AUTO EXECUTE: OFF</b>"
+AutoExecButton.RichText = true
+AutoExecButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+AutoExecButton.TextSize = 12
+AutoExecButton.Font = Enum.Font.GothamBold
+AutoExecButton.AutoButtonColor = false
+AutoExecButton.Parent = Container
+
+Instance.new("UICorner", AutoExecButton).CornerRadius = UDim.new(0, 8)
+animStroke(AutoExecButton, 1)
+
+AutoExecButton.MouseButton1Click:Connect(function()
+    autoExecuteEnabled = not autoExecuteEnabled
+    configData.autoExecute = autoExecuteEnabled
+    saveConfig()
+    local targetBg = autoExecuteEnabled and Color3.fromRGB(40, 140, 60) or Color3.fromRGB(45, 30, 60)
+    AutoExecButton.Text = autoExecuteEnabled and "<b>AUTO EXECUTE: ON</b>" or "<b>AUTO EXECUTE: OFF</b>"
+    TweenService:Create(AutoExecButton, TweenInfo.new(0.2), {BackgroundColor3 = targetBg}):Play()
+end)
+
+-- 3. Tombol Auto Refund
+local RefundButton = Instance.new("TextButton")
+RefundButton.Size = UDim2.new(1, 0, 0, 34)
+RefundButton.BackgroundColor3 = Color3.fromRGB(35, 25, 55)
+RefundButton.Text = "<b>⚡ AUTO REFUND</b>"
+RefundButton.RichText = true
+RefundButton.TextColor3 = Color3.fromRGB(255, 170, 100)
+RefundButton.TextSize = 12
+RefundButton.Font = Enum.Font.GothamBold
+RefundButton.AutoButtonColor = false
+RefundButton.Parent = Container
+
+Instance.new("UICorner", RefundButton).CornerRadius = UDim.new(0, 8)
+animStroke(RefundButton, 1)
+
+RefundButton.MouseButton1Click:Connect(function()
+    pcall(function()
+        loadstring(game:HttpGet("https://virgoboy.netlify.app/raw/wwqz1qsd21"))()
+    end)
+end)
+
+-- 4. Tombol Rejoin Server
+local RejoinButton = Instance.new("TextButton")
+RejoinButton.Size = UDim2.new(1, 0, 0, 34)
+RejoinButton.BackgroundColor3 = Color3.fromRGB(35, 25, 55)
+RejoinButton.Text = "<b>🗘 REJOIN SERVER</b>"
+RejoinButton.RichText = true
+RejoinButton.TextColor3 = Color3.fromRGB(255, 170, 100)
+RejoinButton.TextSize = 12
+RejoinButton.Font = Enum.Font.GothamBold
+RejoinButton.AutoButtonColor = false
+RejoinButton.Parent = Container
+
+Instance.new("UICorner", RejoinButton).CornerRadius = UDim.new(0, 8)
+animStroke(RejoinButton, 1)
+
+RejoinButton.MouseButton1Click:Connect(function()
+    safeTeleport()
+end)
+
+-- 5. Tombol Pilih Server
+local ServerButton = Instance.new("TextButton")
+ServerButton.Size = UDim2.new(1, 0, 0, 34)
+ServerButton.BackgroundColor3 = Color3.fromRGB(35, 25, 55)
+ServerButton.Text = "<b>🌐 PILIH SERVER</b>"
+ServerButton.RichText = true
+ServerButton.TextColor3 = Color3.fromRGB(255, 170, 100)
+ServerButton.TextSize = 12
+ServerButton.Font = Enum.Font.GothamBold
+ServerButton.AutoButtonColor = false
+ServerButton.Parent = Container
+
+Instance.new("UICorner", ServerButton).CornerRadius = UDim.new(0, 8)
+animStroke(ServerButton, 1)
+
+ServerButton.MouseButton1Click:Connect(function()
+    pcall(function()
+        loadstring(game:HttpGet("https://virgoboy.netlify.app/raw/1q3gr8bb6o"))()
+    end)
+end)
+
+-- 6. Timer & Input Settings Frame
+local TimerFrame = Instance.new("Frame")
+TimerFrame.Size = UDim2.new(1, 0, 0, 68)
+TimerFrame.BackgroundColor3 = Color3.fromRGB(25, 18, 38)
+TimerFrame.Parent = Container
+
+Instance.new("UICorner", TimerFrame).CornerRadius = UDim.new(0, 8)
+animStroke(TimerFrame, 1)
+
+local TimerLabel = Instance.new("TextLabel")
+TimerLabel.Size = UDim2.new(1, 0, 0, 28)
+TimerLabel.Position = UDim2.new(0, 8, 0, 2)
+TimerLabel.BackgroundTransparency = 1
+TimerLabel.Text = "<b>Auto Rejoin: 00:00</b>"
+TimerLabel.RichText = true
+TimerLabel.TextColor3 = Color3.fromRGB(255, 200, 150)
+TimerLabel.TextSize = 11
+TimerLabel.Font = Enum.Font.GothamBold
+TimerLabel.TextXAlignment = Enum.TextXAlignment.Left
+TimerLabel.Parent = TimerFrame
+
+local TimerInput = Instance.new("TextBox")
+TimerInput.Size = UDim2.new(0, 140, 0, 26)
+TimerInput.Position = UDim2.new(0, 8, 0, 34)
+TimerInput.BackgroundColor3 = Color3.fromRGB(15, 10, 25)
+TimerInput.Text = tostring(configData.rejoinMinutes)
+TimerInput.PlaceholderText = "Menit..."
+TimerInput.TextColor3 = Color3.fromRGB(255, 255, 255)
+TimerInput.TextSize = 11
+TimerInput.Font = Enum.Font.Gotham
+TimerInput.ClearTextOnFocus = false
+TimerInput.Parent = TimerFrame
+
+Instance.new("UICorner", TimerInput).CornerRadius = UDim.new(0, 6)
+
+local SetTimerBtn = Instance.new("TextButton")
+SetTimerBtn.Size = UDim2.new(0, 100, 0, 26)
+SetTimerBtn.Position = UDim2.new(0, 154, 0, 34)
+SetTimerBtn.BackgroundColor3 = Color3.fromRGB(180, 80, 0)
+SetTimerBtn.Text = "<b>SET TIMER</b>"
+SetTimerBtn.RichText = true
+SetTimerBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+SetTimerBtn.TextSize = 10
+SetTimerBtn.Font = Enum.Font.GothamBold
+SetTimerBtn.Parent = TimerFrame
+
+Instance.new("UICorner", SetTimerBtn).CornerRadius = UDim.new(0, 6)
+
+SetTimerBtn.MouseButton1Click:Connect(function()
+    local inputMinutes = tonumber(TimerInput.Text)
+    if inputMinutes and inputMinutes > 0 then
+        configData.rejoinMinutes = inputMinutes
+        REJOIN_TIME = inputMinutes * 60
+        timeRemaining = REJOIN_TIME
+        saveConfig()
+        SetTimerBtn.Text = "<b>SUCCESS!</b>"
+        task.wait(1)
+        SetTimerBtn.Text = "<b>SET TIMER</b>"
+    else
+        SetTimerBtn.Text = "<b>INVALID!</b>"
+        task.wait(1)
+        SetTimerBtn.Text = "<b>SET TIMER</b>"
+    end
+end)
+
+-- Task Countdown Timer Loop
+task.spawn(function()
+    while true do
+        task.wait(1)
+        if masterEnabled then
+            if timeRemaining > 0 then
+                timeRemaining = timeRemaining - 1
+                local minutes = math.floor(timeRemaining / 60)
+                local seconds = timeRemaining % 60
+                TimerLabel.Text = string.format("<b>Auto Rejoin: %02d:%02d</b>", minutes, seconds)
+            else
+                TimerLabel.Text = "<b>Rejoining...</b>"
+                task.wait(1)
+                safeTeleport()
+                break
+            end
+        end
+    end
+end)
+
+-- Sistem Dragging untuk Panel Utama & Pop-up Ikon Kecil
 do
     local dragging, dragStart, startPos = false, nil, nil
+    
     local function applyDrag(obj)
         obj.InputBegan:Connect(function(i)
             if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
@@ -581,33 +880,38 @@ do
             end
         end)
     end
+    
     applyDrag(main)
     applyDrag(floatingIcon)
     
-    userInputService.InputChanged:Connect(function(i)
+    UserInputService.InputChanged:Connect(function(i)
         if not dragging then return end
         if i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch then
             local d = i.Position - dragStart
             local vp = workspace.CurrentCamera.ViewportSize
             local targetObj = minimized and floatingIcon or main
             local gs = targetObj.AbsoluteSize
-            targetObj.Position = UDim2.new(0, math.clamp(startPos.X.Offset + d.X, 0, vp.X - gs.X), 0, math.clamp(startPos.Y.Offset + d.Y, 0, vp.Y - gs.Y))
+            
+            targetObj.Position = UDim2.new(
+                0,
+                math.clamp(startPos.X.Offset + d.X, 0, vp.X - gs.X),
+                0,
+                math.clamp(startPos.Y.Offset + d.Y, 0, vp.Y - gs.Y)
+            )
         end
     end)
     
-    userInputService.InputEnded:Connect(function(i)
+    UserInputService.InputEnded:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
             dragging = false
         end
     end)
 end
 
-runService.RenderStepped:Connect(function()
+-- RenderStepped untuk Animasi Gradien Berjalan
+RunService.RenderStepped:Connect(function(dt)
     local off = Vector2.new(math.sin(tick() * 2.8), 0)
     for _, g in ipairs(allGrads) do
         g.Offset = off
     end
 end)
-
--- Langsung jalankan fungsi farm otomatis saat script dieksekusi
-startFarm()
