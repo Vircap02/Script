@@ -213,7 +213,7 @@ local function safeTeleport()
         pcall(function()
             queue_on_teleport([[
                 task.wait(3)
-                loadstring(game:HttpGet("https://raw.githubusercontent.com/Vircap02/Script/refs/heads/main/Sit%20For%20UGC"))()
+                loadstring(game:HttpGet("https://raw.githubusercontent.com/Vircap02/Script/refs/heads/main/Stand%20For%20UGC"))()
             ]])
         end)
     end
