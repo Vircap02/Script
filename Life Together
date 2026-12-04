@@ -7,8 +7,8 @@ local HttpService = game:GetService("HttpService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local LocalPlayer = Players.LocalPlayer
 
-local TP_OFFSET_POS = Vector3.new(0, 1.2, 0) -- Posisi dekat item tanpa mewarisi rotasi aneh
-local COLLECT_TIMEOUT = 1.6 -- Batas tunggu per item saat sudah aktif
+local TP_OFFSET_POS = Vector3.new(0, 1.5, 0) -- Posisi dekat item tanpa mewarisi rotasi aneh
+local COLLECT_TIMEOUT = 1.8 -- Batas tunggu per item saat sudah aktif
 local PROP_COOLDOWN = 0.35 -- Jeda antar prop (dapat diatur langsung lewat TextBox di GUI)
 local AUTO_TRIGGER_PROMPTS = true
 local AUTO_BEGIN_HUNT = true
@@ -17,10 +17,10 @@ local AUTO_UGC_INTERVAL = 1.5 -- Interval rotasi / evaluasi UGC otomatis
 local UGC_ROTATION_SECONDS = 3600 -- Fallback interval rotasi UGC (detik) jika tidak ada timestamp game
 
 -- Filter anti bawah tanah / void
-local MIN_VALID_Y = -50
+local MIN_VALID_Y = -500
 local MAX_VALID_Y = 5000
-local VOID_RAY_DEPTH = 120
-local REQUIRE_GROUND_BELOW = true
+local VOID_RAY_DEPTH = 250
+local REQUIRE_GROUND_BELOW = false
 
 -- Warna ESP Highlight & Label Stud
 local ESP_ACTIVE_COLOR = Color3.fromRGB(46, 213, 115)
@@ -691,10 +691,15 @@ local function ensureHuntBegun(ugcEntry)
 		huntStartedClock[ugcEntry.asset_id] = os.clock()
 	end
 	local questClient = getQuestClient()
-	if questClient and typeof(questClient.is_hunt_begun) == "function" and typeof(questClient.begin_hunt) == "function" then
-		local okBegun, begun = pcall(questClient.is_hunt_begun, ugcEntry.asset_id)
-		if okBegun and not begun then
-			pcall(questClient.begin_hunt, ugcEntry.asset_id, "scavenger_tp")
+	if questClient then
+		if typeof(questClient.is_hunt_begun) == "function" and typeof(questClient.begin_hunt) == "function" then
+			local okBegun, begun = pcall(questClient.is_hunt_begun, ugcEntry.asset_id)
+			if okBegun and not begun then
+				pcall(questClient.begin_hunt, ugcEntry.asset_id, "scavenger_tp")
+			end
+		end
+		if typeof(questClient.mark_session_hunt) == "function" then
+			pcall(questClient.mark_session_hunt, ugcEntry.asset_id)
 		end
 	end
 end
@@ -857,7 +862,7 @@ local ScaleModeIndex = 2
 local EspEnabled = false
 local HidePlayersEnabled = false
 local AutoClaimEnabled = false
-local AutoUgcEnabled = false
+local AutoUgcEnabled = true
 local SelectedUgcIndex = 1
 local ActiveMode = nil
 local ActivePartName = nil
@@ -1210,7 +1215,7 @@ local function getPivotCFrame(obj)
 	end
 
 	local tp = findTouchPart(obj)
-	if tp and tp.CanTouch then
+	if tp then
 		return tp.CFrame
 	end
 
@@ -1276,13 +1281,8 @@ local function hasVisibleVisuals(obj)
 		return false
 	end
 
-	local tp = findTouchPart(obj)
-	if tp and not tp.CanTouch then
-		return false
-	end
-
 	if obj:IsA("BasePart") then
-		return obj.Transparency < 0.99 and obj.Size.Magnitude > 0.05
+		return obj.Size.Magnitude > 0.05
 	end
 
 	local foundVisiblePart = false
@@ -1302,11 +1302,12 @@ local function hasVisibleVisuals(obj)
 		return true
 	end
 
-	if tp and tp.CanTouch then
+	local tp = findTouchPart(obj)
+	if tp then
 		return tp.Size.Magnitude > 0.05
 	end
 
-	return false
+	return obj:FindFirstChildWhichIsA("BasePart", true) ~= nil
 end
 
 local function isItemActiveInMap(obj)
@@ -1331,20 +1332,7 @@ local function isItemActiveInMap(obj)
 		return false
 	end
 
-	local tp = findTouchPart(obj)
-	if tp then
-		return tp.CanTouch == true
-	end
-
-	for _, desc in ipairs(obj:GetDescendants()) do
-		if desc:IsA("ProximityPrompt") and desc.Enabled then
-			return true
-		elseif desc:IsA("ClickDetector") and desc.MaxActivationDistance > 0 then
-			return true
-		end
-	end
-
-	return false
+	return true
 end
 
 local function getEspAdornee(obj)
@@ -1525,15 +1513,20 @@ local function setEspEnabled(state)
 end
 
 local function fastCollectProp(obj, fallbackAssetId)
-	if not isItemActiveInMap(obj) then
+	if not obj or not obj.Parent then
 		return
 	end
 
-	local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-	local tp = findTouchPart(obj)
-	if hrp and tp and tp.CanTouch and typeof(firetouchinterest) == "function" then
-		pcall(firetouchinterest, hrp, tp, 0)
-		pcall(firetouchinterest, hrp, tp, 1)
+	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	local tp = findTouchPart(obj) or obj:FindFirstChildWhichIsA("BasePart", true)
+
+	if hrp and tp and typeof(firetouchinterest) == "function" then
+		pcall(function()
+			tp.CanTouch = true
+			firetouchinterest(hrp, tp, 0)
+			firetouchinterest(hrp, tp, 1)
+		end)
 	end
 
 	local now = os.clock()
@@ -1544,9 +1537,6 @@ local function fastCollectProp(obj, fallbackAssetId)
 		local dispId = getDisplayUgcId(fallbackAssetId)
 		if netMod and typeof(netMod.get) == "function" and dispId then
 			task.spawn(function()
-				if not isItemActiveInMap(obj) then
-					return
-				end
 				if questClient and typeof(questClient.on_claimed_scavenger_item) == "function" then
 					pcall(questClient.on_claimed_scavenger_item)
 				end
@@ -1565,7 +1555,7 @@ local function fastCollectProp(obj, fallbackAssetId)
 end
 
 local function triggerInteractionsOn(obj, fallbackAssetId)
-	if not AUTO_TRIGGER_PROMPTS or not isItemActiveInMap(obj) then
+	if not AUTO_TRIGGER_PROMPTS or not obj then
 		return
 	end
 
@@ -1655,6 +1645,7 @@ local function tpAndWaitCollected(item, isStillValidFn, onStatusFn)
 
 	local activeUgc = getActiveUgc()
 	local assetId = activeUgc and activeUgc.asset_id or nil
+	ensureHuntBegun(activeUgc)
 	local startFoundCount = getCollectedCountForUgc(assetId)
 
 	local sinceLast = os.clock() - lastCollectTick
@@ -1684,7 +1675,7 @@ local function tpAndWaitCollected(item, isStillValidFn, onStatusFn)
 		end
 
 		if not isItemActiveInMap(obj) then
-			local graceEnd = os.clock() + 0.15
+			local graceEnd = os.clock() + 0.2
 			while isStillValidFn() and os.clock() < graceEnd do
 				if assetId and getCollectedCountForUgc(assetId) > startFoundCount then
 					break
@@ -1708,7 +1699,7 @@ local function tpAndWaitCollected(item, isStillValidFn, onStatusFn)
 				hrp.AssemblyAngularVelocity = Vector3.zero
 			end
 
-			if (hrp.Position - goalPos).Magnitude <= 3.5 and os.clock() - lastTrigger >= 0.08 then
+			if (hrp.Position - goalPos).Magnitude <= 8.0 and os.clock() - lastTrigger >= 0.08 then
 				lastTrigger = os.clock()
 				triggerInteractionsOn(obj, assetId)
 			end
@@ -2253,7 +2244,39 @@ local function setAutoUgcEnabled(enabled)
 			setAutoClaimEnabled(true)
 		end
 
-		local elapsed = AUTO_UGC_INTERVAL
+		local function tickAutoUgc()
+			if not AutoUgcEnabled then
+				return
+			end
+			local targetIdx = pickBestAutoUgcIndex()
+			if targetIdx and SelectedUgcIndex ~= targetIdx then
+				SelectedUgcIndex = targetIdx
+				syncDisplayUgc(getActiveUgc().asset_id)
+				updateNextUgcTimerLabel()
+				refreshButtonHighlights()
+				if EspEnabled then
+					updateEspHighlights()
+				end
+			end
+
+			local ugc = getActiveUgc()
+			if ugc and ugc.asset_id then
+				ensureHuntBegun(ugc)
+			end
+
+			if ActiveMode == nil then
+				startAllLoop(true)
+			end
+
+			if TitleLabel and TitleLabel.Parent and ActiveMode == nil and ugc then
+				local _, statusText = isUgcReadyToClaim(ugc)
+				TitleLabel.Text = string.format("Auto [%s] %s", ugc.short or "ALL", statusText)
+			end
+		end
+
+		tickAutoUgc()
+
+		local elapsed = 0
 		autoUgcConn = RunService.Heartbeat:Connect(function(dt)
 			if not AutoUgcEnabled then
 				return
@@ -2261,30 +2284,7 @@ local function setAutoUgcEnabled(enabled)
 			elapsed += dt
 			if elapsed >= AUTO_UGC_INTERVAL then
 				elapsed = 0
-				local targetIdx = pickBestAutoUgcIndex()
-				if targetIdx and SelectedUgcIndex ~= targetIdx then
-					SelectedUgcIndex = targetIdx
-					syncDisplayUgc(getActiveUgc().asset_id)
-					updateNextUgcTimerLabel()
-					refreshButtonHighlights()
-					if EspEnabled then
-						updateEspHighlights()
-					end
-				end
-
-				local ugc = getActiveUgc()
-				if ugc and ugc.asset_id then
-					ensureHuntBegun(ugc)
-					local ready, statusText = isUgcReadyToClaim(ugc)
-					if ready then
-						attemptAutoClaimForUgc(ugc)
-					elseif ActiveMode == nil then
-						startAllLoop(true)
-					end
-					if TitleLabel and TitleLabel.Parent and ActiveMode == nil then
-						TitleLabel.Text = string.format("Auto [%s] %s", ugc.short, statusText)
-					end
-				end
+				tickAutoUgc()
 			end
 		end)
 	elseif ActiveMode == "ALL" then
@@ -2527,7 +2527,7 @@ do
 	end)
 
 	UserInputService.InputChanged:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
 			local delta = input.Position - dragStart
 			MainFrame.Position = UDim2.new(
 				startPos.X.Scale,
@@ -2549,3 +2549,4 @@ refreshButtonHighlights()
 startStockWatcher()
 startNextUgcTimerLoop()
 attachGuiToParent(ScreenGui)
+setAutoUgcEnabled(true)
