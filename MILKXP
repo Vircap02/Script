@@ -20,6 +20,8 @@ end)
 local autoFarmActive = false
 local autoClaimActive = true
 local autoCollectLegSecretActive = false
+local videoTpRunning = false
+local videoTpToken = 0
 local farmConnection = nil
 local legSecretConnection = nil
 
@@ -210,7 +212,7 @@ contentFrame.BackgroundTransparency = 1
 contentFrame.BorderSizePixel = 0
 contentFrame.ScrollBarThickness = 3
 contentFrame.ScrollBarImageColor3 = Color3.fromRGB(255, 140, 0)
-contentFrame.CanvasSize = UDim2.new(0, 0, 0, 395)
+contentFrame.CanvasSize = UDim2.new(0, 0, 0, 404)
 contentFrame.Parent = main
 
 -- Display Timer (PinkHeader + Server Countdown -250ms)
@@ -365,30 +367,30 @@ allServerBtn.Parent = contentFrame
 Instance.new("UICorner", allServerBtn).CornerRadius = UDim.new(0, 5)
 animStroke(allServerBtn, 1)
 
--- 5. Tombol Re-Scan UI & Manual Fire
-local rescanBtn = Instance.new("TextButton")
-rescanBtn.Size = UDim2.new(0.435, 0, 0, 26)
-rescanBtn.Position = UDim2.new(0.05, 0, 0, 278)
-rescanBtn.BackgroundColor3 = Color3.fromRGB(35, 30, 50)
-rescanBtn.TextColor3 = Color3.fromRGB(255, 210, 110)
-rescanBtn.TextSize = 10
-rescanBtn.Font = Enum.Font.GothamBold
-rescanBtn.Text = "RE-SCAN UI"
-rescanBtn.Parent = contentFrame
-Instance.new("UICorner", rescanBtn).CornerRadius = UDim.new(0, 5)
-animStroke(rescanBtn, 1)
+-- 5. Tombol Teleport Video 1-5 (Delay 3s) & QuizEnd
+local tpVideosBtn = Instance.new("TextButton")
+tpVideosBtn.Size = UDim2.new(0.435, 0, 0, 26)
+tpVideosBtn.Position = UDim2.new(0.05, 0, 0, 278)
+tpVideosBtn.BackgroundColor3 = Color3.fromRGB(75, 40, 20)
+tpVideosBtn.TextColor3 = Color3.fromRGB(255, 205, 110)
+tpVideosBtn.TextSize = 9.5
+tpVideosBtn.Font = Enum.Font.GothamBold
+tpVideosBtn.Text = "TP Video 1-5 (3s)"
+tpVideosBtn.Parent = contentFrame
+Instance.new("UICorner", tpVideosBtn).CornerRadius = UDim.new(0, 5)
+animStroke(tpVideosBtn, 1)
 
-local manualFireBtn = Instance.new("TextButton")
-manualFireBtn.Size = UDim2.new(0.435, 0, 0, 26)
-manualFireBtn.Position = UDim2.new(0.515, 0, 0, 278)
-manualFireBtn.BackgroundColor3 = Color3.fromRGB(35, 65, 95)
-manualFireBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-manualFireBtn.TextSize = 10
-manualFireBtn.Font = Enum.Font.GothamBold
-manualFireBtn.Text = "FIRE NOW"
-manualFireBtn.Parent = contentFrame
-Instance.new("UICorner", manualFireBtn).CornerRadius = UDim.new(0, 5)
-animStroke(manualFireBtn, 1)
+local tpQuizEndBtn = Instance.new("TextButton")
+tpQuizEndBtn.Size = UDim2.new(0.435, 0, 0, 26)
+tpQuizEndBtn.Position = UDim2.new(0.515, 0, 0, 278)
+tpQuizEndBtn.BackgroundColor3 = Color3.fromRGB(65, 30, 85)
+tpQuizEndBtn.TextColor3 = Color3.fromRGB(235, 210, 255)
+tpQuizEndBtn.TextSize = 9.5
+tpQuizEndBtn.Font = Enum.Font.GothamBold
+tpQuizEndBtn.Text = "TP QuizEnd"
+tpQuizEndBtn.Parent = contentFrame
+Instance.new("UICorner", tpQuizEndBtn).CornerRadius = UDim.new(0, 5)
+animStroke(tpQuizEndBtn, 1)
 
 -- Label Status
 local statusLabel = Instance.new("TextLabel")
@@ -401,6 +403,60 @@ statusLabel.Font = Enum.Font.GothamMedium
 statusLabel.TextWrapped = true
 statusLabel.Text = "Status: Pre-Fire -250ms Armed"
 statusLabel.Parent = contentFrame
+
+-- Helper Teleport ke Target (BasePart / Model / Attachment)
+local function getTargetCFrame(obj)
+	if not obj then return nil end
+	if obj:IsA("BasePart") then
+		return obj.CFrame + Vector3.new(0, 3, 0)
+	elseif obj:IsA("Model") then
+		local part = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+		if part then
+			return part.CFrame + Vector3.new(0, 3, 0)
+		end
+	elseif obj:IsA("Attachment") then
+		return obj.WorldCFrame + Vector3.new(0, 3, 0)
+	end
+	local innerPart = obj:FindFirstChildWhichIsA("BasePart", true)
+	if innerPart then
+		return innerPart.CFrame + Vector3.new(0, 3, 0)
+	end
+	return nil
+end
+
+local function teleportToObject(obj, labelName)
+	character = player.Character
+	local hrp = character and character:FindFirstChild("HumanoidRootPart")
+	if not hrp then
+		statusLabel.Text = "Status: Character / HRP belum siap"
+		return false
+	end
+	humanoidRootPart = hrp
+
+	local cf = getTargetCFrame(obj)
+	if not cf then
+		statusLabel.Text = "Status: Target tidak ditemukan (" .. tostring(labelName) .. ")"
+		return false
+	end
+
+	hrp.CFrame = cf
+	statusLabel.Text = "Status: TP ke " .. tostring(labelName)
+	return true
+end
+
+local function getVideoZone(index)
+	local videoFolder = Workspace:FindFirstChild("Video")
+	local vid = videoFolder and videoFolder:FindFirstChild("Video " .. tostring(index))
+	return vid and vid:FindFirstChild("Zone")
+end
+
+local function getQuizEndTarget()
+	local mapFolder = Workspace:FindFirstChild("MAP")
+	local school = mapFolder and mapFolder:FindFirstChild("School")
+	local tunel = school and school:FindFirstChild("Tunel")
+	local secUgc = tunel and tunel:FindFirstChild("Section UGC")
+	return secUgc and secUgc:FindFirstChild("QuizEnd")
+end
 
 -- Helper Meta Info
 local function updateMetaLabel()
@@ -921,14 +977,56 @@ allServerBtn.MouseButton1Click:Connect(function()
 	end)
 end)
 
--- Event Tombol Re-Scan UI & Manual Fire
-rescanBtn.MouseButton1Click:Connect(function()
-	bindSlotWatcher()
-	statusLabel.Text = "Status: Slot UI Re-Scanned"
+-- Event Tombol Teleport Video 1-5 (Delay 3 Detik)
+tpVideosBtn.MouseButton1Click:Connect(function()
+	if videoTpRunning then
+		videoTpToken += 1
+		videoTpRunning = false
+		tpVideosBtn.Text = "TP Video 1-5 (3s)"
+		tpVideosBtn.BackgroundColor3 = Color3.fromRGB(75, 40, 20)
+		statusLabel.Text = "Status: TP Video 1-5 Dibatalkan"
+		return
+	end
+
+	videoTpToken += 1
+	local myToken = videoTpToken
+	videoTpRunning = true
+	tpVideosBtn.Text = "Stop TP Video"
+	tpVideosBtn.BackgroundColor3 = Color3.fromRGB(150, 45, 45)
+
+	task.spawn(function()
+		for i = 1, 5 do
+			if not gui.Parent or not videoTpRunning or myToken ~= videoTpToken then
+				break
+			end
+			local zoneObj = getVideoZone(i)
+			teleportToObject(zoneObj, ("Video %d.Zone"):format(i))
+
+			if i < 5 then
+				local elapsed = 0
+				while elapsed < 3 do
+					if not gui.Parent or not videoTpRunning or myToken ~= videoTpToken then
+						break
+					end
+					elapsed += task.wait(0.1)
+				end
+			end
+		end
+
+		if myToken == videoTpToken then
+			videoTpRunning = false
+			if gui.Parent then
+				tpVideosBtn.Text = "TP Video 1-5 (3s)"
+				tpVideosBtn.BackgroundColor3 = Color3.fromRGB(75, 40, 20)
+				statusLabel.Text = "Status: Selesai TP Video 1-5"
+			end
+		end
+	end)
 end)
 
-manualFireBtn.MouseButton1Click:Connect(function()
-	fireClaimRemote("Manual Fire Sent")
+-- Event Tombol Teleport QuizEnd
+tpQuizEndBtn.MouseButton1Click:Connect(function()
+	teleportToObject(getQuizEndTarget(), "QuizEnd")
 end)
 
 ugcInputBox.FocusLost:Connect(function()
@@ -971,6 +1069,8 @@ closeBtn.MouseButton1Click:Connect(function()
 	autoFarmActive = false
 	autoClaimActive = false
 	autoCollectLegSecretActive = false
+	videoTpRunning = false
+	videoTpToken += 1
 	if farmConnection then
 		farmConnection:Disconnect()
 		farmConnection = nil
