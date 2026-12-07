@@ -44,20 +44,20 @@ pcall(function()
     end
 end)
 
-local membershipType = "None (Free User)"
+local membershipType = "Free User"
 pcall(function()
     if localPlayer.MembershipType == Enum.MembershipType.BuildersClub
         or localPlayer.MembershipType == Enum.MembershipType.TurboBuildersClub
         or localPlayer.MembershipType == Enum.MembershipType.OutrageousBuildersClub then
-        membershipType = "Builders Club Active"
+        membershipType = "Builders Club"
     elseif localPlayer.MembershipType == Enum.MembershipType.Premium then
-        membershipType = "Roblox Premium Active"
+        membershipType = "Premium Active"
     end
 end)
 
-local isUnder13 = "13+ / Mature Access"
+local isUnder13 = "13+ Access"
 pcall(function()
-    isUnder13 = localPlayer.InStudio and "Studio Mode" or "13+ / Mature Access"
+    isUnder13 = localPlayer.InStudio and "Studio Mode" or "13+ Access"
 end)
 
 -- 2. Data Jaringan, Ping, GeoIP & Google Maps Link
@@ -89,11 +89,17 @@ pcall(function()
 end)
 
 pcall(function()
-    pingVal = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue() * 1000) .. " ms"
+    local rawPing = Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+    -- Beberapa executor mengembalikan ms langsung, sebagian dalam detik
+    if rawPing > 10 then
+        pingVal = math.floor(rawPing) .. " ms"
+    else
+        pingVal = math.floor(rawPing * 1000) .. " ms"
+    end
 end)
 
 -- 3. Info Hardware, Memory, Executor & FPS
-local executorName = identifyexecutor and identifyexecutor() or "Unknown Executor Core"
+local executorName = identifyexecutor and identifyexecutor() or "Unknown Executor"
 local platform = (UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled) and "Mobile" or "Desktop"
 
 local fps = 0
