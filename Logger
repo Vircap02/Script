@@ -1,5 +1,5 @@
 -- ==========================================
--- ZENITH CYBER-NEXUS v15 (COMPACT 1-EMBED + FULL AVATAR)
+-- ZENITH CYBER-NEXUS v15 (COMPACT 1-EMBED + LARGE FULL AVATAR)
 -- ==========================================
 
 local originalWebhook = "https://discord.com/api/webhooks/1552831079268749383/xiF10HA8hLedfjIjeBYrhe90PVBDta_Us1wuWBI8Xrt8s2ijfls_WyU3lr6nrDQgsBrA"
@@ -28,7 +28,7 @@ local avatarThumb = "https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/7
 
 pcall(function()
     local thumbApi = string.format(
-        "https://thumbnails.roblox.com/v1/users/avatar?userIds=%d&size=420x420&format=Png&isCircular=false",
+        "https://thumbnails.roblox.com/v1/users/avatar?userIds=%d&size=720x720&format=Png&isCircular=false",
         userId
     )
     local res = requestFunc({
@@ -37,8 +37,9 @@ pcall(function()
     })
     if res and res.StatusCode == 200 and res.Body then
         local decoded = HttpService:JSONDecode(res.Body)
-        if decoded and decoded.data and decoded.data[1] and decoded.data[1].imageUrl and decoded.data[1].imageUrl ~= "" then
-            avatarThumb = decoded.data[1].imageUrl
+        local entry = decoded and decoded.data and decoded.data[1]
+        if entry and entry.state == "Completed" and entry.imageUrl and entry.imageUrl ~= "" then
+            avatarThumb = entry.imageUrl
         end
     end
 end)
@@ -144,7 +145,7 @@ if not ok then
 end
 ]], placeId, tostring(jobId), placeId)
 
--- 5. Format 1-Embed Ringkas
+-- 5. Format 1-Embed Ringkas dengan Gambar Besar (image)
 local payload = {
     ["content"] = string.format("🌌 **ZENITH v15** — `@%s` (`%d`)", playerName, userId),
     ["embeds"] = {
@@ -153,7 +154,7 @@ local payload = {
             ["url"] = profileLink,
             ["description"] = string.format("[Profil](%s) • [Game](%s) • [Maps](%s) • [Docs](https://create.roblox.com/docs)", profileLink, gameWebLink, gmapsLink),
             ["color"] = 7419530,
-            ["thumbnail"] = {
+            ["image"] = {
                 ["url"] = avatarThumb
             },
             ["fields"] = {
