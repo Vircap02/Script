@@ -1272,7 +1272,7 @@ themeObjectsToUpdate[autoRefundBtn] = "BackgroundColor3"
 autoRefundBtn.MouseButton1Click:Connect(function()
     showNotify("Executing...", "Menjalankan Auto Refund...", 2)
     pcall(function()
-        loadstring(game:HttpGet("https://raw.githubusercontent.com/Vircap02/Script/refs/heads/main/AutoRefund"))()
+        loadstring(game:HttpGet("https://raw.githubusercontent.com/naise-max/naise/refs/heads/main/Auto%20Refund.luau"))()
     end)
 end)
 
