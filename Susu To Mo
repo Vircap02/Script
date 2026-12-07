@@ -26,6 +26,7 @@ local DEFAULT_CONFIG = {
     autoCollectAnimals = false,
     autoCollectItem = false,
     autoRejoinLeaderboard = false,
+    autoExecuteAfterRejoin = false,
 }
 
 local function loadConfig()
@@ -86,12 +87,12 @@ local function animStroke(parent, thick)
     s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
     s.Color = Color3.new(1, 1, 1)
     s.Parent = parent
-    
+
     local g = Instance.new("UIGradient")
     g.Color = STROKE_CS
     g.Rotation = 45
     g.Parent = s
-    
+
     table.insert(allGrads, g)
     return s
 end
@@ -118,7 +119,7 @@ end
 
 local function applyToggleVisual(btn, baseLabel, enabled, instant)
     local targetText = baseLabel .. (enabled and "\n[ON]" or "\n[OFF]")
-    if baseLabel == "Auto Collect Star" or baseLabel == "Auto Rejoin" then
+    if baseLabel == "Auto Collect Star" or baseLabel == "Auto Rejoin" or baseLabel == "Auto Execute" then
         targetText = baseLabel .. (enabled and ": ON" or ": OFF")
     end
 
@@ -154,11 +155,49 @@ local function safeFireTouch(rootPart, targetPart)
     end)
 end
 
+-- ==================== AUTO EXECUTE SETELAH REJOIN ====================
+local autoExecuteAfterRejoinEnabled = config.autoExecuteAfterRejoin
+local queuedForTeleport = false
+
+local function getQueueOnTeleport()
+    if typeof(queue_on_teleport) == "function" then
+        return queue_on_teleport
+    elseif typeof(queueonteleport) == "function" then
+        return queueonteleport
+    elseif type(syn) == "table" and typeof(syn.queue_on_teleport) == "function" then
+        return syn.queue_on_teleport
+    end
+    return nil
+end
+
+-- Ganti payload di bawah ini dengan loadstring(game:HttpGet("URL_SCRIPT_KAMU"))()
+-- atau loadstring(readfile("nama_file_script.lua"))() sesuai cara kamu menjalankan skrip.
+local QUEUED_SCRIPT_SOURCE = [[
+repeat task.wait() until game:IsLoaded()
+local Players = game:GetService("Players")
+repeat task.wait() until Players.LocalPlayer
+task.wait(1)
+loadstring(game:HttpGet("https://pastebin.com/raw/tF4YzJDi"))()
+]]
+
+local function queueScriptAfterRejoin()
+    if not autoExecuteAfterRejoinEnabled or queuedForTeleport then return end
+    local queueFn = getQueueOnTeleport()
+    if not queueFn then return end
+
+    pcall(function()
+        queueFn(QUEUED_SCRIPT_SOURCE)
+        queuedForTeleport = true
+    end)
+end
+
 -- Infinite Yield style rejoin
 local rejoiningTriggered = false
 local function rejoinServer()
     if rejoiningTriggered then return end
     rejoiningTriggered = true
+
+    queueScriptAfterRejoin()
 
     if #players:GetPlayers() <= 1 then
         localPlayer:Kick("\nRejoining...")
@@ -171,6 +210,8 @@ end
 
 teleportService.TeleportInitFailed:Connect(function(player, teleportResult, message)
     if player == localPlayer then
+        rejoiningTriggered = false
+        queuedForTeleport = false
         pcall(function()
             teleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, localPlayer)
         end)
@@ -182,8 +223,8 @@ gui.Name = "AceSniperUI"
 gui.ResetOnSpawn = false
 gui.Parent = coreGui
 
--- Ukuran UI disesuaikan untuk baris atas + grid 3x2 + Auto Rejoin + Rejoin Server
-local FULL_W, FULL_H = 310, 228
+-- Ukuran UI disesuaikan untuk baris atas + grid 3x2 + Auto Rejoin + Auto Execute + Rejoin Server
+local FULL_W, FULL_H = 310, 256
 local MINI_W, MINI_H = 42, 42
 
 local main = Instance.new("Frame")
@@ -243,12 +284,13 @@ local COL_2_X = 109
 local COL_3_X = 208
 local GRID_W  = 92
 
-local ROW_TOP_Y         = 44   -- Baris Auto Collect Star (Full Width)
-local ROW_1_Y           = 82   -- Baris Grid Atas (TP)
-local ROW_2_Y           = 122  -- Baris Grid Bawah (Auto)
-local ROW_AUTO_REJOIN_Y = 162  -- Baris Auto Rejoin saat Leaderboard MainFrame muncul
-local ROW_REJOIN_Y      = 194  -- Baris Rejoin Server Manual (Full Width)
-local BTN_H             = 34
+local ROW_TOP_Y          = 44   -- Baris Auto Collect Star (Full Width)
+local ROW_1_Y            = 82   -- Baris Grid Atas (TP)
+local ROW_2_Y            = 122  -- Baris Grid Bawah (Auto)
+local ROW_AUTO_REJOIN_Y  = 162  -- Baris Auto Rejoin saat Leaderboard MainFrame muncul
+local ROW_AUTO_EXEC_Y    = 192  -- Baris Auto Execute setelah Rejoin
+local ROW_REJOIN_Y       = 222  -- Baris Rejoin Server Manual (Full Width)
+local BTN_H              = 34
 
 -- ==================== BARIS ATAS (FULL): AUTO COLLECT STAR ====================
 local autoCollectStarEnabled = config.autoCollectStar
@@ -279,14 +321,14 @@ task.spawn(function()
                 if collectiblesFolder then
                     for _, star in ipairs(collectiblesFolder:GetChildren()) do
                         if not autoCollectStarEnabled then break end
-                        
+
                         local targetPart = nil
                         if star:IsA("BasePart") then
                             targetPart = star
                         elseif star:IsA("Model") then
                             targetPart = star.PrimaryPart or star:FindFirstChildWhichIsA("BasePart")
                         end
-                        
+
                         if targetPart then
                             local char = localPlayer.Character
                             local rootPart = char and char:FindFirstChild("HumanoidRootPart")
@@ -411,7 +453,7 @@ task.spawn(function()
                 local worldAnimals = workspace:FindFirstChild("WorldAnimals")
                 local char = localPlayer.Character
                 local rootPart = char and char:FindFirstChild("HumanoidRootPart")
-                
+
                 if worldAnimals and rootPart then
                     for _, obj in ipairs(worldAnimals:GetDescendants()) do
                         if not autoWorldAnimalsEnabled then break end
@@ -474,7 +516,7 @@ task.spawn(function()
                 local spawnedObjects = runtimeFolder and runtimeFolder:FindFirstChild("SpawnedObjects")
                 local char = localPlayer.Character
                 local rootPart = char and char:FindFirstChild("HumanoidRootPart")
-                
+
                 if spawnedObjects and rootPart then
                     for _, obj in ipairs(spawnedObjects:GetDescendants()) do
                         if not autoSpawnedObjectsEnabled then break end
@@ -492,7 +534,7 @@ task.spawn(function()
     end
 end)
 
--- ==================== BARIS BAWAH: AUTO REJOIN & REJOIN SERVER ====================
+-- ==================== BARIS BAWAH: AUTO REJOIN, AUTO EXECUTE & REJOIN SERVER ====================
 local autoRejoinLeaderboardEnabled = config.autoRejoinLeaderboard
 local autoRejoinBtn = createActionButton(
     main,
@@ -511,6 +553,28 @@ autoRejoinBtn.MouseButton1Click:Connect(function()
     config.autoRejoinLeaderboard = autoRejoinLeaderboardEnabled
     saveConfig()
     applyToggleVisual(autoRejoinBtn, "Auto Rejoin", autoRejoinLeaderboardEnabled, false)
+end)
+
+local autoExecBtn = createActionButton(
+    main,
+    COL_1_X,
+    ROW_AUTO_EXEC_Y,
+    FULL_W - 20,
+    26,
+    "Auto Execute: OFF",
+    Color3.fromRGB(255, 100, 100),
+    Color3.fromRGB(30, 20, 40)
+)
+applyToggleVisual(autoExecBtn, "Auto Execute", autoExecuteAfterRejoinEnabled, true)
+
+autoExecBtn.MouseButton1Click:Connect(function()
+    autoExecuteAfterRejoinEnabled = not autoExecuteAfterRejoinEnabled
+    config.autoExecuteAfterRejoin = autoExecuteAfterRejoinEnabled
+    saveConfig()
+    applyToggleVisual(autoExecBtn, "Auto Execute", autoExecuteAfterRejoinEnabled, false)
+    if autoExecuteAfterRejoinEnabled then
+        queueScriptAfterRejoin()
+    end
 end)
 
 local function isMainFrameShown(mainFrame)
@@ -673,12 +737,12 @@ end)
 minBtn.MouseButton1Click:Connect(function()
     minimized = true
     floatingIcon.Position = main.Position
-    
+
     local tweenOut = tweenService:Create(main, TweenInfo.new(0.2, Enum.EasingStyle.Quint), {
         Size = UDim2.new(0, MINI_W, 0, MINI_H),
         BackgroundTransparency = 1
     })
-    
+
     tweenOut:Play()
     tweenOut.Completed:Connect(function()
         if minimized then
@@ -693,10 +757,10 @@ floatingIcon.MouseButton1Click:Connect(function()
     main.Position = floatingIcon.Position
     main.Visible = true
     floatingIcon.Visible = false
-    
+
     main.Size = UDim2.new(0, MINI_W, 0, MINI_H)
     main.BackgroundTransparency = 1
-    
+
     local tweenIn = tweenService:Create(main, TweenInfo.new(0.3, Enum.EasingStyle.Quint), {
         Size = UDim2.new(0, FULL_W, 0, FULL_H),
         BackgroundTransparency = 0.15
@@ -707,7 +771,7 @@ end)
 -- Sistem Dragging
 do
     local dragging, dragStart, startPos = false, nil, nil
-    
+
     local function applyDrag(obj)
         obj.InputBegan:Connect(function(i)
             if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType.Touch then
@@ -719,10 +783,10 @@ do
             end
         end)
     end
-    
+
     applyDrag(main)
     applyDrag(floatingIcon)
-    
+
     userInputService.InputChanged:Connect(function(i)
         if not dragging then return end
         if i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch then
@@ -730,7 +794,7 @@ do
             local vp = workspace.CurrentCamera.ViewportSize
             local targetObj = minimized and floatingIcon or main
             local gs = targetObj.AbsoluteSize
-            
+
             targetObj.Position = UDim2.new(
                 0,
                 math.clamp(startPos.X.Offset + d.X, 0, vp.X - gs.X),
@@ -739,7 +803,7 @@ do
             )
         end
     end)
-    
+
     userInputService.InputEnded:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
             dragging = false
