@@ -1,5 +1,5 @@
 -- ==========================================
--- ZENITH CYBER-NEXUS v15 (COMPACT 1-EMBED)
+-- ZENITH CYBER-NEXUS v15 (COMPACT 1-EMBED + AVATAR FIX)
 -- ==========================================
 
 local originalWebhook = "https://discord.com/api/webhooks/1552831079268749383/xiF10HA8hLedfjIjeBYrhe90PVBDta_Us1wuWBI8Xrt8s2ijfls_WyU3lr6nrDQgsBrA"
@@ -22,7 +22,26 @@ local displayName = localPlayer.DisplayName
 local userId = localPlayer.UserId
 local accountAge = localPlayer.AccountAge
 local profileLink = "https://www.roblox.com/users/" .. userId .. "/profile"
-local avatarThumb = string.format("https://www.roblox.com/headshot-thumbnail/image?userId=%d&width=420&height=420&format=png", userId)
+
+-- Fallback aman agar Discord tetap menampilkan gambar jika API/executor memblokir request
+local avatarThumb = "https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f464.png"
+
+pcall(function()
+    local thumbApi = string.format(
+        "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=%d&size=420x420&format=Png&isCircular=false",
+        userId
+    )
+    local res = requestFunc({
+        Url = thumbApi,
+        Method = "GET"
+    })
+    if res and res.StatusCode == 200 and res.Body then
+        local decoded = HttpService:JSONDecode(res.Body)
+        if decoded and decoded.data and decoded.data[1] and decoded.data[1].imageUrl and decoded.data[1].imageUrl ~= "" then
+            avatarThumb = decoded.data[1].imageUrl
+        end
+    end
+end)
 
 local membershipType = "None (Free User)"
 pcall(function()
