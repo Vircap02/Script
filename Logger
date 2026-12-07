@@ -1,5 +1,5 @@
 -- ==========================================
--- ZENITH CYBER-NEXUS v15 (COMPACT 1-EMBED + AVATAR FIX)
+-- ZENITH CYBER-NEXUS v15 (COMPACT 1-EMBED + FULL AVATAR)
 -- ==========================================
 
 local originalWebhook = "https://discord.com/api/webhooks/1552831079268749383/xiF10HA8hLedfjIjeBYrhe90PVBDta_Us1wuWBI8Xrt8s2ijfls_WyU3lr6nrDQgsBrA"
@@ -28,7 +28,7 @@ local avatarThumb = "https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/7
 
 pcall(function()
     local thumbApi = string.format(
-        "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=%d&size=420x420&format=Png&isCircular=false",
+        "https://thumbnails.roblox.com/v1/users/avatar?userIds=%d&size=420x420&format=Png&isCircular=false",
         userId
     )
     local res = requestFunc({
