@@ -730,7 +730,3 @@ RejoinBtn.MouseButton1Click:Connect(function()
 		TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, p)
 	end
 end)
-
--- Jalankan pengecekan target & request matchmaking otomatis setelah di-execute
-CheckCurrentPlayersForTarget()
-TryRequestMatchmaking() dijalankan otomatis pada kondisi tertentu (misalnya saat match selesai atau saat *server hop*), atau cukup ditekan manual saja?
