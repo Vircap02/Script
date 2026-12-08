@@ -168,13 +168,14 @@ local function LoadMainScript()
 
     -- Info timer run aktif untuk ditampilkan di GUI
     local activeRunRemaining = nil
+    local isPausedForReset = false
 
-    -- [[ PENGATURAN ANTI-RESET TIAP JAM (SINKRON UTC + ROLLOVER) ]] --
-    local PRE_RESET_SECONDS = 120
-    local POST_RESET_SECONDS = 12
+    -- [[ PENGATURAN ANTI-RESET TIAP JAM (FINISH DULU -> REPLAY -> PAUSE SAMPAI RESET) ]] --
+    local PRE_RESET_SECONDS = 30
+    local POST_RESET_SECONDS = 8
     local lastRolloverTick = 0
 
-    -- Listener event RolloverOccured dari ProcGenService (jika tersedia)
+    -- Listener event RolloverOccured dari ProcGenService
     task.spawn(function()
         pcall(function()
             local packages = RS:WaitForChild("Packages", 10)
@@ -361,36 +362,58 @@ local function LoadMainScript()
         local secsSinceRollover = (lastRolloverTick > 0) and (tick() - lastRolloverTick) or math.huge
 
         if secsSinceRollover < POST_RESET_SECONDS then
-            return "PAUSED_POST", secsToNext
+            return "RESET_COOLDOWN", secsToNext
         elseif secsToNext <= PRE_RESET_SECONDS then
-            return "PAUSED_PRE", secsToNext
+            return "RESET_IMMINENT", secsToNext
         else
             return "SAFE", secsToNext
         end
     end
 
-    local function IsResetWindowActive()
-        local state = GetResetState()
-        return state ~= "SAFE"
+    -- Menahan mulai ronde baru jika mendekati reset atau sedang cooldown pasca-reset
+    local function ShouldHoldNewRun()
+        return GetResetState() ~= "SAFE"
     end
 
-    local function WaitUntilSafeFromHourlyReset(stopFlagCheck)
+    -- Menunggu sampai proses reset obby benar-benar selesai (melewati rollover + cooldown)
+    local function WaitUntilResetCompleted(stopFlagCheck)
+        local sawRolloverOrHourChange = false
+        local hourAtStart = math.floor(DateTime.now().UnixTimestamp / 3600)
         local lastNotif = 0
-        while IsResetWindowActive() do
+
+        isPausedForReset = true
+        while true do
             if stopFlagCheck and not stopFlagCheck() then
+                isPausedForReset = false
                 return false
             end
-            if (tick() - lastNotif) >= 15 then
-                local state, sisa = GetResetState()
-                if state == "PAUSED_POST" then
-                    ShowNotify("Rollover Guard", "Rollover baru terjadi, tunggu map siap...")
-                else
-                    ShowNotify("Hourly Reset Guard", "Menunggu reset obby (" .. FormatMMSS(sisa) .. ")...")
+
+            local currentHour = math.floor(DateTime.now().UnixTimestamp / 3600)
+            local rolloverRecent = (lastRolloverTick > 0) and ((tick() - lastRolloverTick) < POST_RESET_SECONDS)
+
+            if currentHour > hourAtStart or (lastRolloverTick > 0 and (tick() - lastRolloverTick) >= POST_RESET_SECONDS) then
+                sawRolloverOrHourChange = true
+            end
+
+            local state, secsToNext = GetResetState()
+
+            -- Jika sudah melewati pergantian jam dan tidak sedang dalam post-rollover cooldown, reset dianggap selesai
+            if not rolloverRecent and (currentHour > hourAtStart or secsToNext > PRE_RESET_SECONDS) then
+                if sawRolloverOrHourChange or state == "SAFE" then
+                    break
                 end
+            end
+
+            if (tick() - lastNotif) >= 10 then
+                ShowNotify("Reset Guard", "Paused! Menunggu obby reset (" .. FormatMMSS(secsToNext) .. ")...")
                 lastNotif = tick()
             end
-            task.wait(1)
+
+            task.wait(0.5)
         end
+
+        isPausedForReset = false
+        ShowNotify("Reset Guard", "Obby sudah reset, lanjutkan!")
         return true
     end
 
@@ -501,7 +524,7 @@ local function LoadMainScript()
     GuardStatusLabel.Position = UDim2.new(0, 6, 0, 18)
     GuardStatusLabel.BackgroundTransparency = 1
     GuardStatusLabel.Font = Enum.Font.GothamBold
-    GuardStatusLabel.Text = "🛡️ Guard: SAFE (Ready)"
+    GuardStatusLabel.Text = "🛡️ Guard: SAFE"
     GuardStatusLabel.TextColor3 = Color3.fromRGB(95, 235, 130)
     GuardStatusLabel.TextSize = 10
     GuardStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -525,16 +548,16 @@ local function LoadMainScript()
             local state, secsToNext = GetResetState()
             ResetCountdownLabel.Text = string.format("⏱️ UTC Reset: %s (%ds)", FormatMMSS(secsToNext), secsToNext)
 
-            if state == "PAUSED_PRE" then
-                GuardStatusLabel.Text = "🛡️ Guard: PAUSED (<2m Reset)"
-                GuardStatusLabel.TextColor3 = Color3.fromRGB(255, 195, 75)
-                TimerPanelStroke.Color = Color3.fromRGB(255, 195, 75)
-            elseif state == "PAUSED_POST" then
-                GuardStatusLabel.Text = "🛡️ Guard: ROLLOVER COOLDOWN"
+            if isPausedForReset or state == "RESET_COOLDOWN" then
+                GuardStatusLabel.Text = "🛡️ Guard: PAUSED (Wait Reset)"
                 GuardStatusLabel.TextColor3 = Color3.fromRGB(255, 95, 105)
                 TimerPanelStroke.Color = Color3.fromRGB(255, 95, 105)
+            elseif state == "RESET_IMMINENT" then
+                GuardStatusLabel.Text = "🛡️ Guard: FINISH FIRST (<30s)"
+                GuardStatusLabel.TextColor3 = Color3.fromRGB(255, 195, 75)
+                TimerPanelStroke.Color = Color3.fromRGB(255, 195, 75)
             else
-                GuardStatusLabel.Text = "🛡️ Guard: SAFE (Ready)"
+                GuardStatusLabel.Text = "🛡️ Guard: SAFE"
                 GuardStatusLabel.TextColor3 = Color3.fromRGB(95, 235, 130)
                 TimerPanelStroke.Color = Color3.fromRGB(255, 200, 90)
             end
@@ -542,8 +565,11 @@ local function LoadMainScript()
             if A_RUN and activeRunRemaining ~= nil then
                 RunTimerLabel.Text = string.format("🏃 Run Timer: %ds tersisa", math.max(0, math.floor(activeRunRemaining)))
                 RunTimerLabel.TextColor3 = Color3.fromRGB(130, 225, 255)
-            elseif state ~= "SAFE" then
-                RunTimerLabel.Text = "🏃 Run Timer: MENUNGGU RESET"
+            elseif isPausedForReset then
+                RunTimerLabel.Text = "🏃 Run Timer: PAUSED (Post-Replay)"
+                RunTimerLabel.TextColor3 = Color3.fromRGB(255, 150, 150)
+            elseif state == "RESET_IMMINENT" then
+                RunTimerLabel.Text = "🏃 Run Timer: HOLD NEW RUN"
                 RunTimerLabel.TextColor3 = Color3.fromRGB(255, 210, 120)
             else
                 RunTimerLabel.Text = "🏃 Run Timer: IDLE"
@@ -855,10 +881,6 @@ local function LoadMainScript()
     end
 
     local function start_run()
-        if not WaitUntilSafeFromHourlyReset(function() return true end) then
-            return
-        end
-
         local current_timer = math.random(105, 110)
         S_COLLECT = math.random(2, 5)
         activeRunRemaining = current_timer
@@ -882,25 +904,11 @@ local function LoadMainScript()
 
         local totalCPs = #CheckpointNames
         local s_tick = tick()
-        local pausedByReset = false
 
         while A_RUN do
             local elapsed = tick() - s_tick
             activeRunRemaining = math.max(0, current_timer - elapsed)
 
-            -- Jika masuk zona reset saat run berlangsung, tunggu sampai aman tanpa langsung ke portal
-            if IsResetWindowActive() then
-                pausedByReset = true
-                ShowNotify("Hourly Reset Guard", "Reset obby terdeteksi, menjeda run...")
-                if not WaitUntilSafeFromHourlyReset(function() return A_RUN end) then
-                    break
-                end
-                pausedByReset = false
-                ShowNotify("Hourly Reset Guard", "Reset selesai, lanjutkan timer...")
-                continue
-            end
-
-            -- Jika waktu timer bypass sudah tercapai, keluar dari loop untuk ke portal
             if elapsed >= current_timer then
                 break
             end
@@ -914,7 +922,6 @@ local function LoadMainScript()
             local allCPs = GetAllCheckpoints()
             local lastCpData = allCPs[#allCPs]
 
-            -- Jika sudah di checkpoint terakhir, tunggu sampai sisa current_timer habis
             if lastCpData and (r.Position - lastCpData.position).Magnitude < 15 then
                 r.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
                 r.CFrame = CFrame.new(lastCpData.position + Vector3.new(0, 3, 0))
@@ -923,19 +930,11 @@ local function LoadMainScript()
                 while A_RUN and (tick() - s_tick < current_timer) do
                     local sisa = math.max(0, current_timer - (tick() - s_tick))
                     activeRunRemaining = sisa
-                    if IsResetWindowActive() then
-                        pausedByReset = true
-                        break
-                    end
                     local sisaBulat = math.floor(sisa)
                     if sisaBulat > 0 and sisaBulat % 10 == 0 then
                         ShowNotify("Anti-Cheat Bypass", "Menunggu timer: " .. sisaBulat .. " detik...")
                     end
                     task.wait(1)
-                end
-
-                if pausedByReset then
-                    continue
                 end
                 break
             end
@@ -967,7 +966,6 @@ local function LoadMainScript()
                 
                 task.wait(M_DELAY + (math.random() * 0.30)) 
             else
-                -- Jika tidak ada target lagi tapi current_timer belum habis, tetap tunggu sisa timer
                 local sisaTarget = current_timer - (tick() - s_tick)
                 if sisaTarget > 0 then
                     activeRunRemaining = sisaTarget
@@ -980,13 +978,10 @@ local function LoadMainScript()
             task.wait(0.05)
         end
 
-        -- Hanya teleport ke portal jika timer memang sudah selesai dan tidak sedang di tengah reset
-        if A_RUN and not IsResetWindowActive() and (tick() - s_tick >= current_timer) then
-            activeRunRemaining = 0
-            ShowNotify("Portal Finish", "Timer selesai (" .. current_timer .. "s), menuju portal...")
-            tP_Finish()
-        end
-
+        -- Selalu usahakan finish ke portal setelah timer selesai
+        activeRunRemaining = 0
+        ShowNotify("Portal Finish", "Timer selesai, menuju portal finish...")
+        tP_Finish()
         activeRunRemaining = nil
         A_RUN = false
     end
@@ -1029,39 +1024,48 @@ local function LoadMainScript()
     CreateToggle("🎄 AUTO REPLAY", false, function(v)
         A_LOOP = v
         replayVisibleSince = nil
+        isPausedForReset = false
+
         if A_LOOP then
             ShowNotify("Loop Status", "Auto Replay Diaktifkan!")
             task.spawn(function()
                 while A_LOOP do
-                    if not WaitUntilSafeFromHourlyReset(function() return A_LOOP end) then
-                        break
+                    -- Jika sedang masa reset/cooldown, pause dulu sebelum mulai run baru
+                    if ShouldHoldNewRun() then
+                        if not WaitUntilResetCompleted(function() return A_LOOP end) then
+                            break
+                        end
                     end
 
                     if A_LOOP and not A_RUN then
                         pcall(start_run)
-                        
-                        if IsResetWindowActive() then
-                            WaitUntilSafeFromHourlyReset(function() return A_LOOP end)
-                        end
 
+                        -- Tunggu ReplayButton muncul dan klik replay
                         ShowNotify("Auto Replay", "Menunggu Replay Button muncul...")
                         local clicked = false
                         while A_LOOP and not clicked do
-                            if IsResetWindowActive() then
-                                WaitUntilSafeFromHourlyReset(function() return A_LOOP end)
-                            end
                             if cR() then
                                 clicked = true
-                                ShowNotify("Auto Replay", "Replay Button diklik! Memulai ulang...")
+                                ShowNotify("Auto Replay", "Replay Button diklik!")
                                 task.wait(1.5)
                             end
                             task.wait(0.5)
                         end
+
+                        -- Setelah klik replay, jika mendekati/sedang reset obby -> PAUSE sampai obby ke-reset
+                        if A_LOOP and ShouldHoldNewRun() then
+                            ShowNotify("Reset Guard", "Replay ditekan, pause sampai obby reset...")
+                            if not WaitUntilResetCompleted(function() return A_LOOP end) then
+                                break
+                            end
+                        end
                     end
                     task.wait(0.5)
                 end
+                isPausedForReset = false
             end)
         else
+            isPausedForReset = false
             ShowNotify("Loop Status", "Auto Replay Dimatikan.")
         end
     end)
