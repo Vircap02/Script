@@ -166,12 +166,13 @@ local function LoadMainScript()
     local A_LOOP = false
     local replayVisibleSince = nil
 
-    -- Info timer run aktif untuk ditampilkan di GUI
+    -- Info timer run aktif & status pause reset untuk GUI
     local activeRunRemaining = nil
     local isPausedForReset = false
 
-    -- [[ PENGATURAN ANTI-RESET TIAP JAM (FINISH DULU -> REPLAY -> PAUSE SAMPAI RESET) ]] --
-    local PRE_RESET_SECONDS = 30
+    -- [[ PENGATURAN CEK SISA RESET VS DURASI 1X RUN ]] --
+    -- Durasi 1x run (timer 105-110s + buffer transisi/portal) = 115 detik
+    local RUN_WINDOW_SECONDS = 115
     local POST_RESET_SECONDS = 8
     local lastRolloverTick = 0
 
@@ -343,7 +344,7 @@ local function LoadMainScript()
         end)
     end
 
-    -- [[ HELPER CEK WAKTU RESET TIAP JAM (UTC + ROLLOVER) ]] --
+    -- [[ HELPER CEK SISA WAKTU RESET VS DURASI 1X RUN ]] --
     local function GetSecondsToNextHour()
         local nowUnix = DateTime.now().UnixTimestamp
         local nextHourUnix = ((math.floor(nowUnix / 3600)) + 1) * 3600
@@ -357,55 +358,58 @@ local function LoadMainScript()
         return string.format("%02d:%02d", mins, secs)
     end
 
-    local function GetResetState()
+    -- Mengembalikan:
+    -- "COOLDOWN" -> baru saja rollover/reset, tunggu sebentar sampai stabil
+    -- "SHORT_WINDOW" -> sisa timer reset < 1x run (RUN_WINDOW_SECONDS), pause dulu
+    -- "ENOUGH_TIME" -> sisa timer reset >= 1x run, aman untuk lanjut
+    local function EvaluateResetWindow(customWindowSeconds)
+        local windowSec = customWindowSeconds or RUN_WINDOW_SECONDS
         local secsToNext = GetSecondsToNextHour()
         local secsSinceRollover = (lastRolloverTick > 0) and (tick() - lastRolloverTick) or math.huge
 
         if secsSinceRollover < POST_RESET_SECONDS then
-            return "RESET_COOLDOWN", secsToNext
-        elseif secsToNext <= PRE_RESET_SECONDS then
-            return "RESET_IMMINENT", secsToNext
+            return "COOLDOWN", secsToNext
+        elseif secsToNext < windowSec then
+            return "SHORT_WINDOW", secsToNext
         else
-            return "SAFE", secsToNext
+            return "ENOUGH_TIME", secsToNext
         end
     end
 
-    -- Menahan mulai ronde baru jika mendekati reset atau sedang cooldown pasca-reset
-    local function ShouldHoldNewRun()
-        return GetResetState() ~= "SAFE"
+    local function HasEnoughTimeForOneRun(customWindowSeconds)
+        return EvaluateResetWindow(customWindowSeconds) == "ENOUGH_TIME"
     end
 
-    -- Menunggu sampai proses reset obby benar-benar selesai (melewati rollover + cooldown)
-    local function WaitUntilResetCompleted(stopFlagCheck)
-        local sawRolloverOrHourChange = false
-        local hourAtStart = math.floor(DateTime.now().UnixTimestamp / 3600)
-        local lastNotif = 0
+    -- Menahan sebelum jalan jika sisa reset < 1x run (atau sedang cooldown rollover)
+    local function PauseIfInsufficientResetTime(stopFlagCheck, customWindowSeconds)
+        local windowSec = customWindowSeconds or RUN_WINDOW_SECONDS
+        local status, secsToNext = EvaluateResetWindow(windowSec)
+
+        if status == "ENOUGH_TIME" then
+            isPausedForReset = false
+            return true
+        end
 
         isPausedForReset = true
+        local lastNotif = 0
+
         while true do
             if stopFlagCheck and not stopFlagCheck() then
                 isPausedForReset = false
                 return false
             end
 
-            local currentHour = math.floor(DateTime.now().UnixTimestamp / 3600)
-            local rolloverRecent = (lastRolloverTick > 0) and ((tick() - lastRolloverTick) < POST_RESET_SECONDS)
-
-            if currentHour > hourAtStart or (lastRolloverTick > 0 and (tick() - lastRolloverTick) >= POST_RESET_SECONDS) then
-                sawRolloverOrHourChange = true
+            status, secsToNext = EvaluateResetWindow(windowSec)
+            if status == "ENOUGH_TIME" then
+                break
             end
 
-            local state, secsToNext = GetResetState()
-
-            -- Jika sudah melewati pergantian jam dan tidak sedang dalam post-rollover cooldown, reset dianggap selesai
-            if not rolloverRecent and (currentHour > hourAtStart or secsToNext > PRE_RESET_SECONDS) then
-                if sawRolloverOrHourChange or state == "SAFE" then
-                    break
+            if (tick() - lastNotif) >= 12 then
+                if status == "COOLDOWN" then
+                    ShowNotify("Reset Guard", "Cooldown rollover obby, pause sebentar...")
+                else
+                    ShowNotify("Reset Guard", "Sisa reset " .. secsToNext .. "s < 1x run (" .. windowSec .. "s), pause...")
                 end
-            end
-
-            if (tick() - lastNotif) >= 10 then
-                ShowNotify("Reset Guard", "Paused! Menunggu obby reset (" .. FormatMMSS(secsToNext) .. ")...")
                 lastNotif = tick()
             end
 
@@ -413,7 +417,7 @@ local function LoadMainScript()
         end
 
         isPausedForReset = false
-        ShowNotify("Reset Guard", "Obby sudah reset, lanjutkan!")
+        ShowNotify("Reset Guard", "Timer reset cukup untuk 1x run, lanjutkan!")
         return true
     end
 
@@ -512,7 +516,7 @@ local function LoadMainScript()
     ResetCountdownLabel.Position = UDim2.new(0, 6, 0, 2)
     ResetCountdownLabel.BackgroundTransparency = 1
     ResetCountdownLabel.Font = Enum.Font.GothamBold
-    ResetCountdownLabel.Text = "⏱️ UTC Reset: --:-- (--s)"
+    ResetCountdownLabel.Text = "⏱️ Reset: --:-- (--s) | 1x:" .. RUN_WINDOW_SECONDS .. "s"
     ResetCountdownLabel.TextColor3 = Color3.fromRGB(255, 235, 165)
     ResetCountdownLabel.TextSize = 10
     ResetCountdownLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -524,7 +528,7 @@ local function LoadMainScript()
     GuardStatusLabel.Position = UDim2.new(0, 6, 0, 18)
     GuardStatusLabel.BackgroundTransparency = 1
     GuardStatusLabel.Font = Enum.Font.GothamBold
-    GuardStatusLabel.Text = "🛡️ Guard: SAFE"
+    GuardStatusLabel.Text = "🛡️ Cek: CUKUP (>= " .. RUN_WINDOW_SECONDS .. "s)"
     GuardStatusLabel.TextColor3 = Color3.fromRGB(95, 235, 130)
     GuardStatusLabel.TextSize = 10
     GuardStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -545,19 +549,19 @@ local function LoadMainScript()
 
     task.spawn(function()
         while CustomUI and CustomUI.Parent do
-            local state, secsToNext = GetResetState()
-            ResetCountdownLabel.Text = string.format("⏱️ UTC Reset: %s (%ds)", FormatMMSS(secsToNext), secsToNext)
+            local status, secsToNext = EvaluateResetWindow(RUN_WINDOW_SECONDS)
+            ResetCountdownLabel.Text = string.format("⏱️ Reset: %s (%ds) | 1x:%ds", FormatMMSS(secsToNext), secsToNext, RUN_WINDOW_SECONDS)
 
-            if isPausedForReset or state == "RESET_COOLDOWN" then
-                GuardStatusLabel.Text = "🛡️ Guard: PAUSED (Wait Reset)"
+            if status == "COOLDOWN" then
+                GuardStatusLabel.Text = "🛡️ Cek: PAUSE (Cooldown Reset)"
                 GuardStatusLabel.TextColor3 = Color3.fromRGB(255, 95, 105)
                 TimerPanelStroke.Color = Color3.fromRGB(255, 95, 105)
-            elseif state == "RESET_IMMINENT" then
-                GuardStatusLabel.Text = "🛡️ Guard: FINISH FIRST (<30s)"
+            elseif status == "SHORT_WINDOW" then
+                GuardStatusLabel.Text = string.format("🛡️ Cek: PAUSE (%ds < %ds)", secsToNext, RUN_WINDOW_SECONDS)
                 GuardStatusLabel.TextColor3 = Color3.fromRGB(255, 195, 75)
                 TimerPanelStroke.Color = Color3.fromRGB(255, 195, 75)
             else
-                GuardStatusLabel.Text = "🛡️ Guard: SAFE"
+                GuardStatusLabel.Text = string.format("🛡️ Cek: LANJUT (%ds >= %ds)", secsToNext, RUN_WINDOW_SECONDS)
                 GuardStatusLabel.TextColor3 = Color3.fromRGB(95, 235, 130)
                 TimerPanelStroke.Color = Color3.fromRGB(255, 200, 90)
             end
@@ -565,11 +569,8 @@ local function LoadMainScript()
             if A_RUN and activeRunRemaining ~= nil then
                 RunTimerLabel.Text = string.format("🏃 Run Timer: %ds tersisa", math.max(0, math.floor(activeRunRemaining)))
                 RunTimerLabel.TextColor3 = Color3.fromRGB(130, 225, 255)
-            elseif isPausedForReset then
-                RunTimerLabel.Text = "🏃 Run Timer: PAUSED (Post-Replay)"
-                RunTimerLabel.TextColor3 = Color3.fromRGB(255, 150, 150)
-            elseif state == "RESET_IMMINENT" then
-                RunTimerLabel.Text = "🏃 Run Timer: HOLD NEW RUN"
+            elseif isPausedForReset or status ~= "ENOUGH_TIME" then
+                RunTimerLabel.Text = "🏃 Run Timer: PAUSED (< 1x Run)"
                 RunTimerLabel.TextColor3 = Color3.fromRGB(255, 210, 120)
             else
                 RunTimerLabel.Text = "🏃 Run Timer: IDLE"
@@ -882,6 +883,14 @@ local function LoadMainScript()
 
     local function start_run()
         local current_timer = math.random(105, 110)
+        local neededWindow = current_timer + 5
+        RUN_WINDOW_SECONDS = neededWindow
+
+        -- Periksa sebelum jalan: jika sisa reset < 1x run, pause dulu; jika melebihi/cukup, lanjutkan
+        if not PauseIfInsufficientResetTime(function() return true end, neededWindow) then
+            return
+        end
+
         S_COLLECT = math.random(2, 5)
         activeRunRemaining = current_timer
         
@@ -978,7 +987,6 @@ local function LoadMainScript()
             task.wait(0.05)
         end
 
-        -- Selalu usahakan finish ke portal setelah timer selesai
         activeRunRemaining = 0
         ShowNotify("Portal Finish", "Timer selesai, menuju portal finish...")
         tP_Finish()
@@ -1030,11 +1038,9 @@ local function LoadMainScript()
             ShowNotify("Loop Status", "Auto Replay Diaktifkan!")
             task.spawn(function()
                 while A_LOOP do
-                    -- Jika sedang masa reset/cooldown, pause dulu sebelum mulai run baru
-                    if ShouldHoldNewRun() then
-                        if not WaitUntilResetCompleted(function() return A_LOOP end) then
-                            break
-                        end
+                    -- Cek sebelum mulai run: jika sisa reset < 1x run, pause dulu
+                    if not PauseIfInsufficientResetTime(function() return A_LOOP end, RUN_WINDOW_SECONDS) then
+                        break
                     end
 
                     if A_LOOP and not A_RUN then
@@ -1052,10 +1058,10 @@ local function LoadMainScript()
                             task.wait(0.5)
                         end
 
-                        -- Setelah klik replay, jika mendekati/sedang reset obby -> PAUSE sampai obby ke-reset
-                        if A_LOOP and ShouldHoldNewRun() then
-                            ShowNotify("Reset Guard", "Replay ditekan, pause sampai obby reset...")
-                            if not WaitUntilResetCompleted(function() return A_LOOP end) then
+                        -- Setelah replay diklik, cek lagi sebelum memulai ronde berikutnya
+                        if A_LOOP and not HasEnoughTimeForOneRun(RUN_WINDOW_SECONDS) then
+                            ShowNotify("Reset Guard", "Sisa reset < 1x run, pause dulu...")
+                            if not PauseIfInsufficientResetTime(function() return A_LOOP end, RUN_WINDOW_SECONDS) then
                                 break
                             end
                         end
