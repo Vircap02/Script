@@ -8,6 +8,7 @@ local PG = LP:WaitForChild("PlayerGui")
 local VIM = game:GetService("VirtualInputManager")
 local TPS = game:GetService("TeleportService")
 local GS = game:GetService("GuiService")
+local RS = game:GetService("ReplicatedStorage")
 
 local Gui = Instance.new("ScreenGui")
 Gui.Name = "VIRGOBOY_CHRISTMAS_LOADING"
@@ -159,11 +160,35 @@ Gui:Destroy()
 local function LoadMainScript()
     -- [[ 2. CORE VARIABLES ]] --
     local M_DELAY = 1
-    local V_CP = {} -- Menyimpan Checkpoint / Sticker yang sudah diselesaikan
+    local V_CP = {}
     local S_COLLECT = 2
     local A_RUN = false
     local A_LOOP = false
     local replayVisibleSince = nil
+
+    -- Info timer run aktif untuk ditampilkan di GUI
+    local activeRunRemaining = nil
+
+    -- [[ PENGATURAN ANTI-RESET TIAP JAM (SINKRON UTC + ROLLOVER) ]] --
+    local PRE_RESET_SECONDS = 120
+    local POST_RESET_SECONDS = 12
+    local lastRolloverTick = 0
+
+    -- Listener event RolloverOccured dari ProcGenService (jika tersedia)
+    task.spawn(function()
+        pcall(function()
+            local packages = RS:WaitForChild("Packages", 10)
+            local Knit = require(packages:WaitForChild("Knit", 10))
+            Knit.OnStart():andThen(function()
+                local procService = Knit.GetService("ProcGenService")
+                if procService and procService.RolloverOccured then
+                    procService.RolloverOccured:Connect(function()
+                        lastRolloverTick = tick()
+                    end)
+                end
+            end):catch(function() end)
+        end)
+    end)
 
     -- Helper untuk mengambil CFrame dari BasePart atau Model
     local function GetTargetCFrame(obj)
@@ -194,7 +219,6 @@ local function LoadMainScript()
         return portal and portal:FindFirstChild("Collision")
     end
 
-    -- Daftar Checkpoint (CheckpointNoSticker00A.SpawnLocation s/d CheckpointNoSticker10A.SpawnLocation)
     local CheckpointNames = {
         "CheckpointNoSticker00A",
         "CheckpointNoSticker01A",
@@ -318,6 +342,58 @@ local function LoadMainScript()
         end)
     end
 
+    -- [[ HELPER CEK WAKTU RESET TIAP JAM (UTC + ROLLOVER) ]] --
+    local function GetSecondsToNextHour()
+        local nowUnix = DateTime.now().UnixTimestamp
+        local nextHourUnix = ((math.floor(nowUnix / 3600)) + 1) * 3600
+        return math.max(0, nextHourUnix - nowUnix)
+    end
+
+    local function FormatMMSS(totalSeconds)
+        totalSeconds = math.max(0, math.floor(totalSeconds))
+        local mins = math.floor(totalSeconds / 60)
+        local secs = totalSeconds % 60
+        return string.format("%02d:%02d", mins, secs)
+    end
+
+    local function GetResetState()
+        local secsToNext = GetSecondsToNextHour()
+        local secsSinceRollover = (lastRolloverTick > 0) and (tick() - lastRolloverTick) or math.huge
+
+        if secsSinceRollover < POST_RESET_SECONDS then
+            return "PAUSED_POST", secsToNext
+        elseif secsToNext <= PRE_RESET_SECONDS then
+            return "PAUSED_PRE", secsToNext
+        else
+            return "SAFE", secsToNext
+        end
+    end
+
+    local function IsResetWindowActive()
+        local state = GetResetState()
+        return state ~= "SAFE"
+    end
+
+    local function WaitUntilSafeFromHourlyReset(stopFlagCheck)
+        local lastNotif = 0
+        while IsResetWindowActive() do
+            if stopFlagCheck and not stopFlagCheck() then
+                return false
+            end
+            if (tick() - lastNotif) >= 15 then
+                local state, sisa = GetResetState()
+                if state == "PAUSED_POST" then
+                    ShowNotify("Rollover Guard", "Rollover baru terjadi, tunggu map siap...")
+                else
+                    ShowNotify("Hourly Reset Guard", "Menunggu reset obby (" .. FormatMMSS(sisa) .. ")...")
+                end
+                lastNotif = tick()
+            end
+            task.wait(1)
+        end
+        return true
+    end
+
     -- [[ 5. FIXED & COMPACT CHRISTMAS CUSTOM GUI CREATION ]] --
     local CustomUI = Instance.new("ScreenGui")
     CustomUI.Name = "Virgoboy_BBC_UI"
@@ -331,7 +407,7 @@ local function LoadMainScript()
     MainFrame.Parent = CustomUI
     MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
     MainFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
-    MainFrame.Size = UDim2.new(0, 200, 0, 350)
+    MainFrame.Size = UDim2.new(0, 200, 0, 395)
     MainFrame.Image = "rbxassetid://102459526429450"
     MainFrame.ImageColor3 = Color3.fromRGB(255, 225, 225)
     MainFrame.BackgroundTransparency = 0.08
@@ -388,11 +464,101 @@ local function LoadMainScript()
     CloseBtn.BackgroundTransparency = 1
     CloseBtn.ZIndex = 2
 
+    -- [[ PANEL DETAIL TIMER DI GUI ]] --
+    local TimerPanel = Instance.new("Frame")
+    TimerPanel.Name = "TimerPanel"
+    TimerPanel.Parent = MainFrame
+    TimerPanel.Position = UDim2.new(0, 10, 0, 38)
+    TimerPanel.Size = UDim2.new(1, -20, 0, 52)
+    TimerPanel.BackgroundColor3 = Color3.fromRGB(34, 14, 18)
+    TimerPanel.BackgroundTransparency = 0.15
+    TimerPanel.ZIndex = 2
+
+    local TimerPanelCorner = Instance.new("UICorner")
+    TimerPanelCorner.CornerRadius = UDim.new(0, 7)
+    TimerPanelCorner.Parent = TimerPanel
+
+    local TimerPanelStroke = Instance.new("UIStroke")
+    TimerPanelStroke.Thickness = 1.3
+    TimerPanelStroke.Color = Color3.fromRGB(255, 200, 90)
+    TimerPanelStroke.Transparency = 0.35
+    TimerPanelStroke.Parent = TimerPanel
+
+    local ResetCountdownLabel = Instance.new("TextLabel")
+    ResetCountdownLabel.Size = UDim2.new(1, -10, 0, 16)
+    ResetCountdownLabel.Position = UDim2.new(0, 6, 0, 2)
+    ResetCountdownLabel.BackgroundTransparency = 1
+    ResetCountdownLabel.Font = Enum.Font.GothamBold
+    ResetCountdownLabel.Text = "⏱️ UTC Reset: --:-- (--s)"
+    ResetCountdownLabel.TextColor3 = Color3.fromRGB(255, 235, 165)
+    ResetCountdownLabel.TextSize = 10
+    ResetCountdownLabel.TextXAlignment = Enum.TextXAlignment.Left
+    ResetCountdownLabel.ZIndex = 3
+    ResetCountdownLabel.Parent = TimerPanel
+
+    local GuardStatusLabel = Instance.new("TextLabel")
+    GuardStatusLabel.Size = UDim2.new(1, -10, 0, 15)
+    GuardStatusLabel.Position = UDim2.new(0, 6, 0, 18)
+    GuardStatusLabel.BackgroundTransparency = 1
+    GuardStatusLabel.Font = Enum.Font.GothamBold
+    GuardStatusLabel.Text = "🛡️ Guard: SAFE (Ready)"
+    GuardStatusLabel.TextColor3 = Color3.fromRGB(95, 235, 130)
+    GuardStatusLabel.TextSize = 10
+    GuardStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+    GuardStatusLabel.ZIndex = 3
+    GuardStatusLabel.Parent = TimerPanel
+
+    local RunTimerLabel = Instance.new("TextLabel")
+    RunTimerLabel.Size = UDim2.new(1, -10, 0, 15)
+    RunTimerLabel.Position = UDim2.new(0, 6, 0, 33)
+    RunTimerLabel.BackgroundTransparency = 1
+    RunTimerLabel.Font = Enum.Font.SourceSansBold
+    RunTimerLabel.Text = "🏃 Run Timer: IDLE"
+    RunTimerLabel.TextColor3 = Color3.fromRGB(235, 235, 240)
+    RunTimerLabel.TextSize = 11
+    RunTimerLabel.TextXAlignment = Enum.TextXAlignment.Left
+    RunTimerLabel.ZIndex = 3
+    RunTimerLabel.Parent = TimerPanel
+
+    task.spawn(function()
+        while CustomUI and CustomUI.Parent do
+            local state, secsToNext = GetResetState()
+            ResetCountdownLabel.Text = string.format("⏱️ UTC Reset: %s (%ds)", FormatMMSS(secsToNext), secsToNext)
+
+            if state == "PAUSED_PRE" then
+                GuardStatusLabel.Text = "🛡️ Guard: PAUSED (<2m Reset)"
+                GuardStatusLabel.TextColor3 = Color3.fromRGB(255, 195, 75)
+                TimerPanelStroke.Color = Color3.fromRGB(255, 195, 75)
+            elseif state == "PAUSED_POST" then
+                GuardStatusLabel.Text = "🛡️ Guard: ROLLOVER COOLDOWN"
+                GuardStatusLabel.TextColor3 = Color3.fromRGB(255, 95, 105)
+                TimerPanelStroke.Color = Color3.fromRGB(255, 95, 105)
+            else
+                GuardStatusLabel.Text = "🛡️ Guard: SAFE (Ready)"
+                GuardStatusLabel.TextColor3 = Color3.fromRGB(95, 235, 130)
+                TimerPanelStroke.Color = Color3.fromRGB(255, 200, 90)
+            end
+
+            if A_RUN and activeRunRemaining ~= nil then
+                RunTimerLabel.Text = string.format("🏃 Run Timer: %ds tersisa", math.max(0, math.floor(activeRunRemaining)))
+                RunTimerLabel.TextColor3 = Color3.fromRGB(130, 225, 255)
+            elseif state ~= "SAFE" then
+                RunTimerLabel.Text = "🏃 Run Timer: MENUNGGU RESET"
+                RunTimerLabel.TextColor3 = Color3.fromRGB(255, 210, 120)
+            else
+                RunTimerLabel.Text = "🏃 Run Timer: IDLE"
+                RunTimerLabel.TextColor3 = Color3.fromRGB(220, 220, 230)
+            end
+
+            task.wait(0.5)
+        end
+    end)
+
     local ContentScroll = Instance.new("ScrollingFrame")
     ContentScroll.Name = "ContentScroll"
     ContentScroll.Parent = MainFrame
-    ContentScroll.Position = UDim2.new(0, 10, 0, 42)
-    ContentScroll.Size = UDim2.new(1, -20, 1, -52)
+    ContentScroll.Position = UDim2.new(0, 10, 0, 96)
+    ContentScroll.Size = UDim2.new(1, -20, 1, -106)
     ContentScroll.BackgroundTransparency = 1
     ContentScroll.CanvasSize = UDim2.new(0, 0, 0, 370)
     ContentScroll.ScrollBarThickness = 2
@@ -540,13 +706,15 @@ local function LoadMainScript()
     CloseBtn.MouseButton1Click:Connect(function()
         isMinimized = not isMinimized
         if isMinimized then
+            TimerPanel.Visible = false
             ContentScroll.Visible = false
             MainFrame.Size = UDim2.new(0, 200, 0, 36)
             CloseBtn.ImageColor3 = Color3.fromRGB(255, 215, 90)
             ShowNotify("Christmas UI", "GUI Berhasil Di-minimize!")
         else
+            TimerPanel.Visible = true
             ContentScroll.Visible = true
-            MainFrame.Size = UDim2.new(0, 200, 0, 350)
+            MainFrame.Size = UDim2.new(0, 200, 0, 395)
             CloseBtn.ImageColor3 = Color3.fromRGB(255, 110, 115)
             ShowNotify("Christmas UI", "GUI Berhasil Dibuka!")
         end
@@ -687,8 +855,13 @@ local function LoadMainScript()
     end
 
     local function start_run()
+        if not WaitUntilSafeFromHourlyReset(function() return true end) then
+            return
+        end
+
         local current_timer = math.random(105, 110)
         S_COLLECT = math.random(2, 5)
+        activeRunRemaining = current_timer
         
         ShowNotify("Anti-Cheat Bypass", "Timer: " .. current_timer .. "s | Target Sisa: " .. S_COLLECT)
 
@@ -709,39 +882,67 @@ local function LoadMainScript()
 
         local totalCPs = #CheckpointNames
         local s_tick = tick()
+        local pausedByReset = false
+
         while A_RUN do
             local elapsed = tick() - s_tick
+            activeRunRemaining = math.max(0, current_timer - elapsed)
+
+            -- Jika masuk zona reset saat run berlangsung, tunggu sampai aman tanpa langsung ke portal
+            if IsResetWindowActive() then
+                pausedByReset = true
+                ShowNotify("Hourly Reset Guard", "Reset obby terdeteksi, menjeda run...")
+                if not WaitUntilSafeFromHourlyReset(function() return A_RUN end) then
+                    break
+                end
+                pausedByReset = false
+                ShowNotify("Hourly Reset Guard", "Reset selesai, lanjutkan timer...")
+                continue
+            end
+
+            -- Jika waktu timer bypass sudah tercapai, keluar dari loop untuk ke portal
+            if elapsed >= current_timer then
+                break
+            end
+
             local r = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-            if not r then task.wait(1) continue end
+            if not r then
+                task.wait(1)
+                continue
+            end
 
             local allCPs = GetAllCheckpoints()
             local lastCpData = allCPs[#allCPs]
 
-            -- Cek apakah sudah sampai di checkpoint terakhir (index 11 / CheckpointNoSticker10A)
+            -- Jika sudah di checkpoint terakhir, tunggu sampai sisa current_timer habis
             if lastCpData and (r.Position - lastCpData.position).Magnitude < 15 then
-                r.AssemblyLinearVelocity = Vector3.new(0,0,0)
+                r.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
                 r.CFrame = CFrame.new(lastCpData.position + Vector3.new(0, 3, 0))
                 V_CP["cp_" .. totalCPs] = true
 
-                -- Tunggu hingga total timer (current_timer) habis di checkpoint terakhir
                 while A_RUN and (tick() - s_tick < current_timer) do
-                    local sisa = math.floor(current_timer - (tick() - s_tick))
-                    if sisa > 0 and sisa % 10 == 0 then
-                        ShowNotify("Anti-Cheat Bypass", "Menunggu timer di CP Terakhir: " .. sisa .. " detik...")
+                    local sisa = math.max(0, current_timer - (tick() - s_tick))
+                    activeRunRemaining = sisa
+                    if IsResetWindowActive() then
+                        pausedByReset = true
+                        break
+                    end
+                    local sisaBulat = math.floor(sisa)
+                    if sisaBulat > 0 and sisaBulat % 10 == 0 then
+                        ShowNotify("Anti-Cheat Bypass", "Menunggu timer: " .. sisaBulat .. " detik...")
                     end
                     task.wait(1)
                 end
-                break
-            end
 
-            -- Jika timer utama sudah habis di tengah jalan sebelum checkpoint terakhir
-            if elapsed >= current_timer then
+                if pausedByReset then
+                    continue
+                end
                 break
             end
 
             local target, ttype, saveKey = gC(r)
             if target then
-                r.AssemblyLinearVelocity = Vector3.new(0,0,0)
+                r.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
                 
                 if ttype == "CustomCheckpoint" then
                     r.CFrame = CFrame.new(target + Vector3.new(0, 3, 0))
@@ -765,16 +966,28 @@ local function LoadMainScript()
                 end
                 
                 task.wait(M_DELAY + (math.random() * 0.30)) 
-            else 
-                task.wait(0.5)
-                break 
+            else
+                -- Jika tidak ada target lagi tapi current_timer belum habis, tetap tunggu sisa timer
+                local sisaTarget = current_timer - (tick() - s_tick)
+                if sisaTarget > 0 then
+                    activeRunRemaining = sisaTarget
+                    task.wait(math.min(1, sisaTarget))
+                else
+                    break
+                end
             end
+
             task.wait(0.05)
         end
 
-        -- Langsung teleport ke Portal Finish setelah timer selesai
-        ShowNotify("Portal Finish", "Timer selesai, langsung menuju portal...")
-        tP_Finish()
+        -- Hanya teleport ke portal jika timer memang sudah selesai dan tidak sedang di tengah reset
+        if A_RUN and not IsResetWindowActive() and (tick() - s_tick >= current_timer) then
+            activeRunRemaining = 0
+            ShowNotify("Portal Finish", "Timer selesai (" .. current_timer .. "s), menuju portal...")
+            tP_Finish()
+        end
+
+        activeRunRemaining = nil
         A_RUN = false
     end
 
@@ -820,13 +1033,23 @@ local function LoadMainScript()
             ShowNotify("Loop Status", "Auto Replay Diaktifkan!")
             task.spawn(function()
                 while A_LOOP do
-                    if not A_RUN then
+                    if not WaitUntilSafeFromHourlyReset(function() return A_LOOP end) then
+                        break
+                    end
+
+                    if A_LOOP and not A_RUN then
                         pcall(start_run)
                         
-                        -- BERHENTI / MENUNGGU HINGGA TOMBOL REPLAY DITEKAN
+                        if IsResetWindowActive() then
+                            WaitUntilSafeFromHourlyReset(function() return A_LOOP end)
+                        end
+
                         ShowNotify("Auto Replay", "Menunggu Replay Button muncul...")
                         local clicked = false
                         while A_LOOP and not clicked do
+                            if IsResetWindowActive() then
+                                WaitUntilSafeFromHourlyReset(function() return A_LOOP end)
+                            end
                             if cR() then
                                 clicked = true
                                 ShowNotify("Auto Replay", "Replay Button diklik! Memulai ulang...")
@@ -846,7 +1069,9 @@ local function LoadMainScript()
     CreateButton("🎅 SINGLE RUN", function() 
         if not A_RUN then 
             ShowNotify("Run", "Memulai Single Run...")
-            pcall(start_run) 
+            task.spawn(function()
+                pcall(start_run)
+            end)
         else
             ShowNotify("Warning", "Sistem sedang berjalan!")
         end
