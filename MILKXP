@@ -20,10 +20,13 @@ end)
 local autoFarmActive = false
 local autoClaimActive = true
 local autoCollectLegSecretActive = false
+local espLegSecretActive = false
 local videoTpRunning = false
 local videoTpToken = 0
 local farmConnection = nil
 local legSecretConnection = nil
+local espRefreshConnection = nil
+local activeEspMap = {}
 
 local PREFIRE_MS = 250
 local PREFIRE_SEC = PREFIRE_MS / 1000
@@ -212,7 +215,7 @@ contentFrame.BackgroundTransparency = 1
 contentFrame.BorderSizePixel = 0
 contentFrame.ScrollBarThickness = 3
 contentFrame.ScrollBarImageColor3 = Color3.fromRGB(255, 140, 0)
-contentFrame.CanvasSize = UDim2.new(0, 0, 0, 404)
+contentFrame.CanvasSize = UDim2.new(0, 0, 0, 435)
 contentFrame.Parent = main
 
 -- Display Timer (PinkHeader + Server Countdown -250ms)
@@ -239,7 +242,7 @@ ugcInputBox.BackgroundColor3 = Color3.fromRGB(25, 20, 35)
 ugcInputBox.TextColor3 = Color3.fromRGB(255, 255, 255)
 ugcInputBox.PlaceholderColor3 = Color3.fromRGB(150, 130, 180)
 ugcInputBox.PlaceholderText = "Target Angka / Slot (1-11)"
-ugcInputBox.Text = "9"
+ugcInputBox.Text = "10"
 ugcInputBox.TextSize = 11
 ugcInputBox.Font = Enum.Font.GothamBold
 ugcInputBox.ClearTextOnFocus = false
@@ -315,7 +318,7 @@ slotMetaLabel.Font = Enum.Font.Code
 slotMetaLabel.TextXAlignment = Enum.TextXAlignment.Left
 slotMetaLabel.Parent = slotCard
 
--- 2. Tombol Toggle Auto Farm Item (Seperti Biasa)
+-- 2. Tombol Toggle Auto Farm Item (Skip Legendary / Secret)
 local toggleBtn = Instance.new("TextButton")
 toggleBtn.Size = UDim2.new(0.9, 0, 0, 26)
 toggleBtn.Position = UDim2.new(0.05, 0, 0, 154)
@@ -341,10 +344,23 @@ legSecretBtn.Parent = contentFrame
 Instance.new("UICorner", legSecretBtn).CornerRadius = UDim.new(0, 5)
 animStroke(legSecretBtn, 1)
 
+-- 2c. Tombol Toggle ESP Legendary / Secret
+local espLegSecretBtn = Instance.new("TextButton")
+espLegSecretBtn.Size = UDim2.new(0.9, 0, 0, 26)
+espLegSecretBtn.Position = UDim2.new(0.05, 0, 0, 216)
+espLegSecretBtn.BackgroundColor3 = Color3.fromRGB(45, 25, 65)
+espLegSecretBtn.TextColor3 = Color3.fromRGB(255, 185, 255)
+espLegSecretBtn.TextSize = 10.5
+espLegSecretBtn.Font = Enum.Font.GothamBold
+espLegSecretBtn.Text = "ESP Leg/Secret: OFF"
+espLegSecretBtn.Parent = contentFrame
+Instance.new("UICorner", espLegSecretBtn).CornerRadius = UDim.new(0, 5)
+animStroke(espLegSecretBtn, 1)
+
 -- 3. Tombol Toggle Auto Claim (-250ms Pre-Fire)
 local claimBtn = Instance.new("TextButton")
 claimBtn.Size = UDim2.new(0.9, 0, 0, 26)
-claimBtn.Position = UDim2.new(0.05, 0, 0, 216)
+claimBtn.Position = UDim2.new(0.05, 0, 0, 247)
 claimBtn.BackgroundColor3 = Color3.fromRGB(35, 160, 75)
 claimBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 claimBtn.TextSize = 11
@@ -357,7 +373,7 @@ animStroke(claimBtn, 1)
 -- 4. Tombol All Server
 local allServerBtn = Instance.new("TextButton")
 allServerBtn.Size = UDim2.new(0.9, 0, 0, 26)
-allServerBtn.Position = UDim2.new(0.05, 0, 0, 247)
+allServerBtn.Position = UDim2.new(0.05, 0, 0, 278)
 allServerBtn.BackgroundColor3 = Color3.fromRGB(45, 30, 70)
 allServerBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 allServerBtn.TextSize = 11
@@ -370,7 +386,7 @@ animStroke(allServerBtn, 1)
 -- 5. Tombol Teleport Video 1-5 (Delay 3s) & QuizEnd
 local tpVideosBtn = Instance.new("TextButton")
 tpVideosBtn.Size = UDim2.new(0.435, 0, 0, 26)
-tpVideosBtn.Position = UDim2.new(0.05, 0, 0, 278)
+tpVideosBtn.Position = UDim2.new(0.05, 0, 0, 309)
 tpVideosBtn.BackgroundColor3 = Color3.fromRGB(75, 40, 20)
 tpVideosBtn.TextColor3 = Color3.fromRGB(255, 205, 110)
 tpVideosBtn.TextSize = 9.5
@@ -382,7 +398,7 @@ animStroke(tpVideosBtn, 1)
 
 local tpQuizEndBtn = Instance.new("TextButton")
 tpQuizEndBtn.Size = UDim2.new(0.435, 0, 0, 26)
-tpQuizEndBtn.Position = UDim2.new(0.515, 0, 0, 278)
+tpQuizEndBtn.Position = UDim2.new(0.515, 0, 0, 309)
 tpQuizEndBtn.BackgroundColor3 = Color3.fromRGB(65, 30, 85)
 tpQuizEndBtn.TextColor3 = Color3.fromRGB(235, 210, 255)
 tpQuizEndBtn.TextSize = 9.5
@@ -395,7 +411,7 @@ animStroke(tpQuizEndBtn, 1)
 -- Label Status
 local statusLabel = Instance.new("TextLabel")
 statusLabel.Size = UDim2.new(0.9, 0, 0, 22)
-statusLabel.Position = UDim2.new(0.05, 0, 0, 309)
+statusLabel.Position = UDim2.new(0.05, 0, 0, 340)
 statusLabel.BackgroundTransparency = 1
 statusLabel.TextColor3 = Color3.fromRGB(180, 150, 220)
 statusLabel.TextSize = 9.5
@@ -496,44 +512,229 @@ local function matchesTargetRarity(val)
 	return false
 end
 
-local function isLegendaryOrSecret(spawnObj, itemObj)
+local function getDetectedRarityLabel(spawnObj, itemObj)
 	local targets = { itemObj, spawnObj }
 
 	for _, root in ipairs(targets) do
 		if root then
 			if matchesTargetRarity(root.Name) then
-				return true
+				return root.Name:lower():find("secret", 1, true) and "SECRET" or "LEGENDARY"
 			end
 
 			for attrName, attrVal in pairs(root:GetAttributes()) do
-				if matchesTargetRarity(tostring(attrName)) or matchesTargetRarity(tostring(attrVal)) then
-					return true
+				local sAttr = tostring(attrName)
+				local sVal = tostring(attrVal)
+				if matchesTargetRarity(sAttr) or matchesTargetRarity(sVal) then
+					local combined = (sAttr .. " " .. sVal):lower()
+					return combined:find("secret", 1, true) and "SECRET" or "LEGENDARY"
 				end
 			end
 
 			for _, desc in ipairs(root:GetDescendants()) do
 				if matchesTargetRarity(desc.Name) then
-					return true
+					return desc.Name:lower():find("secret", 1, true) and "SECRET" or "LEGENDARY"
 				end
 
 				for attrName, attrVal in pairs(desc:GetAttributes()) do
-					if matchesTargetRarity(tostring(attrName)) or matchesTargetRarity(tostring(attrVal)) then
-						return true
+					local sAttr = tostring(attrName)
+					local sVal = tostring(attrVal)
+					if matchesTargetRarity(sAttr) or matchesTargetRarity(sVal) then
+						local combined = (sAttr .. " " .. sVal):lower()
+						return combined:find("secret", 1, true) and "SECRET" or "LEGENDARY"
 					end
 				end
 
 				if desc:IsA("StringValue") and matchesTargetRarity(desc.Value) then
-					return true
+					return desc.Value:lower():find("secret", 1, true) and "SECRET" or "LEGENDARY"
 				elseif desc:IsA("ObjectValue") and desc.Value and matchesTargetRarity(desc.Value.Name) then
-					return true
+					return desc.Value.Name:lower():find("secret", 1, true) and "SECRET" or "LEGENDARY"
 				elseif (desc:IsA("TextLabel") or desc:IsA("TextButton")) and matchesTargetRarity(desc.Text) then
-					return true
+					return desc.Text:lower():find("secret", 1, true) and "SECRET" or "LEGENDARY"
 				end
 			end
 		end
 	end
 
-	return false
+	return nil
+end
+
+local function isLegendaryOrSecret(spawnObj, itemObj)
+	return getDetectedRarityLabel(spawnObj, itemObj) ~= nil
+end
+
+-- ===== ESP LEGENDARY / SECRET =====
+local function clearAllLegSecretEsp()
+	for _, entry in pairs(activeEspMap) do
+		if entry.billboard then
+			pcall(function() entry.billboard:Destroy() end)
+		end
+		if entry.highlight then
+			pcall(function() entry.highlight:Destroy() end)
+		end
+	end
+	table.clear(activeEspMap)
+end
+
+local function getEspAdornee(itemObj, spawnObj)
+	if itemObj and itemObj:IsA("BasePart") then
+		return itemObj
+	elseif itemObj and itemObj:IsA("Model") then
+		return itemObj.PrimaryPart or itemObj:FindFirstChildWhichIsA("BasePart", true)
+	elseif itemObj then
+		local p = itemObj:FindFirstChildWhichIsA("BasePart", true)
+		if p then return p end
+	end
+	if spawnObj and spawnObj:IsA("BasePart") then
+		return spawnObj
+	elseif spawnObj then
+		return spawnObj:FindFirstChildWhichIsA("BasePart", true)
+	end
+	return nil
+end
+
+local function createEspForItem(key, itemObj, spawnObj, rarityTag)
+	local adornee = getEspAdornee(itemObj, spawnObj)
+	if not adornee then return nil end
+
+	local isSecret = (rarityTag == "SECRET")
+	local color = isSecret and Color3.fromRGB(255, 70, 175) or Color3.fromRGB(255, 195, 45)
+
+	local billboard = Instance.new("BillboardGui")
+	billboard.Name = "MilkXpLegSecretESP"
+	billboard.Adornee = adornee
+	billboard.Size = UDim2.new(0, 140, 0, 32)
+	billboard.StudsOffset = Vector3.new(0, 3.2, 0)
+	billboard.AlwaysOnTop = true
+	billboard.MaxDistance = 1500
+	pcall(function()
+		billboard.Parent = CoreGui
+	end)
+	if not billboard.Parent then
+		billboard.Parent = player:WaitForChild("PlayerGui")
+	end
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, 0, 1, 0)
+	label.BackgroundColor3 = Color3.fromRGB(15, 10, 24)
+	label.BackgroundTransparency = 0.25
+	label.TextColor3 = color
+	label.Font = Enum.Font.GothamBlack
+	label.TextSize = 10
+	label.TextWrapped = true
+	label.Text = ("[%s] %s"):format(rarityTag, itemObj.Name)
+	label.Parent = billboard
+	Instance.new("UICorner", label).CornerRadius = UDim.new(0, 5)
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Thickness = 1
+	stroke.Color = color
+	stroke.Parent = label
+
+	local highlight = Instance.new("Highlight")
+	highlight.Name = "MilkXpLegSecretHighlight"
+	highlight.Adornee = itemObj:IsA("Model") and itemObj or adornee
+	highlight.FillColor = color
+	highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+	highlight.FillTransparency = 0.45
+	highlight.OutlineTransparency = 0
+	pcall(function()
+		highlight.Parent = CoreGui
+	end)
+	if not highlight.Parent then
+		highlight.Parent = player:WaitForChild("PlayerGui")
+	end
+
+	return {
+		billboard = billboard,
+		label = label,
+		highlight = highlight,
+		adornee = adornee,
+		itemObj = itemObj,
+		rarityTag = rarityTag,
+	}
+end
+
+local function refreshLegSecretEsp()
+	if not espLegSecretActive or not gui.Parent then
+		clearAllLegSecretEsp()
+		return
+	end
+
+	local itemSpawns = Workspace:FindFirstChild("ItemSpawns")
+	if not itemSpawns then
+		clearAllLegSecretEsp()
+		return
+	end
+
+	local seenKeys = {}
+	local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+
+	for _, spawnObj in ipairs(itemSpawns:GetChildren()) do
+		local item = spawnObj:FindFirstChild("Item")
+		local rarityTag = item and getDetectedRarityLabel(spawnObj, item)
+		if item and rarityTag then
+			local key = tostring(spawnObj:GetDebugId()) .. "_" .. tostring(item:GetDebugId())
+			seenKeys[key] = true
+
+			local entry = activeEspMap[key]
+			if not entry or not entry.billboard or not entry.billboard.Parent or entry.itemObj ~= item then
+				if entry then
+					pcall(function() entry.billboard:Destroy() end)
+					pcall(function() entry.highlight:Destroy() end)
+				end
+				entry = createEspForItem(key, item, spawnObj, rarityTag)
+				if entry then
+					activeEspMap[key] = entry
+				end
+			end
+
+			if entry and entry.label and entry.adornee then
+				local distText = ""
+				if hrp then
+					local dist = math.floor((hrp.Position - entry.adornee.Position).Magnitude)
+					distText = (" [%dm]"):format(dist)
+				end
+				entry.label.Text = ("[%s] %s%s"):format(entry.rarityTag, item.Name, distText)
+			end
+		end
+	end
+
+	for key, entry in pairs(activeEspMap) do
+		if not seenKeys[key] then
+			pcall(function() entry.billboard:Destroy() end)
+			pcall(function() entry.highlight:Destroy() end)
+			activeEspMap[key] = nil
+		end
+	end
+end
+
+local function setLegSecretEspEnabled(enabled)
+	espLegSecretActive = enabled
+	if espRefreshConnection then
+		espRefreshConnection:Disconnect()
+		espRefreshConnection = nil
+	end
+
+	if enabled then
+		espLegSecretBtn.Text = "ESP Leg/Secret: ON"
+		espLegSecretBtn.BackgroundColor3 = Color3.fromRGB(115, 35, 130)
+		espLegSecretBtn.TextColor3 = Color3.fromRGB(255, 235, 255)
+		refreshLegSecretEsp()
+		local lastTick = 0
+		espRefreshConnection = RunService.RenderStepped:Connect(function()
+			if not espLegSecretActive or not gui.Parent then return end
+			local now = tick()
+			if now - lastTick >= 0.15 then
+				lastTick = now
+				refreshLegSecretEsp()
+			end
+		end)
+	else
+		espLegSecretBtn.Text = "ESP Leg/Secret: OFF"
+		espLegSecretBtn.BackgroundColor3 = Color3.fromRGB(45, 25, 65)
+		espLegSecretBtn.TextColor3 = Color3.fromRGB(255, 185, 255)
+		clearAllLegSecretEsp()
+	end
 end
 
 -- Helper Ambil & Collect Item
@@ -839,7 +1040,7 @@ RunService.RenderStepped:Connect(function()
 	end)
 end)
 
--- Fungsi Logika Auto Farm Item & OpenBox (Seperti Biasa)
+-- Fungsi Logika Auto Farm Item & OpenBox (Skip Legendary / Secret)
 local function startAutoFarm()
 	if farmConnection then
 		farmConnection:Disconnect()
@@ -860,7 +1061,7 @@ local function startAutoFarm()
 			for _, spawnObj in ipairs(itemSpawns:GetChildren()) do
 				local item = spawnObj:FindFirstChild("Item")
 
-				if item then
+				if item and not isLegendaryOrSecret(spawnObj, item) then
 					foundValidItem = true
 					if collectSpawnItem(spawnObj, item, "Status: Fired Item & OpenBox") then
 						break
@@ -869,7 +1070,7 @@ local function startAutoFarm()
 			end
 
 			if not foundValidItem and not autoCollectLegSecretActive then
-				statusLabel.Text = "Status: Mencari Item..."
+				statusLabel.Text = "Status: Mencari Item (Skip Leg/Secret)..."
 			end
 		elseif not autoCollectLegSecretActive then
 			statusLabel.Text = "Status: ItemSpawns tidak ditemukan!"
@@ -952,6 +1153,12 @@ legSecretBtn.MouseButton1Click:Connect(function()
 		end
 		statusLabel.Text = autoFarmActive and "Status: Leg/Secret OFF (Auto Farm ON)" or "Status: Auto Collect Leg/Secret OFF"
 	end
+end)
+
+-- Event Tombol Toggle ESP Legendary / Secret
+espLegSecretBtn.MouseButton1Click:Connect(function()
+	setLegSecretEspEnabled(not espLegSecretActive)
+	statusLabel.Text = espLegSecretActive and "Status: ESP Leg/Secret ON" or "Status: ESP Leg/Secret OFF"
 end)
 
 -- Event Tombol Toggle Auto Claim 
@@ -1071,6 +1278,7 @@ closeBtn.MouseButton1Click:Connect(function()
 	autoCollectLegSecretActive = false
 	videoTpRunning = false
 	videoTpToken += 1
+	setLegSecretEspEnabled(false)
 	if farmConnection then
 		farmConnection:Disconnect()
 		farmConnection = nil
