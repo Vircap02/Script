@@ -1,0 +1,1430 @@
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local GroupService = game:GetService("GroupService")
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- ==========================================
+-- KONFIGURASI & PENYIMPANAN SETELAN OTOMATIS
+-- ==========================================
+local SETTINGS_FILE = "obby_arc_tween_773107710_settings.json"
+local ALL_SERVER_SCRIPT_URL = "https://raw.githubusercontent.com/Vircap02/Script/refs/heads/main/All%20Server"
+
+local CONFIG = {
+	StartSpeed = 28,
+	MinSpeed = 8,
+	MaxSpeed = 100,
+	SpeedStep = 4,
+	HeightOffset = 2.8,
+	ArcHeight = 14,
+	CheckpointWait = 0.15,
+	CheckpointVerifyTimeout = 4,
+	MaxVerifyRetries = 3,
+	BaseCampWait = 5,
+	MaxCheckpoint = 100,
+	NormalTweenCheckpoints = {},
+	CP100Position = Vector3.new(315.85, 530.91, 230.82),
+	RestartCheckpoint = 100,
+	RunAgainWaitTimeout = 15,
+	AutoRestartOnCP100 = true,
+	AutoLoopAfterRestart = true,
+	UseNearestStart = true,
+
+	-- Mode aksi saat admin/dev komunitas 773107710 terdeteksi: "HOP" | "PAUSE" | "OFF"
+	StaffActionMode = "PAUSE",
+	TargetGroupId = 773107710,
+	MinStaffRank = 200,
+	StaffRoleKeywords = {
+		"admin",
+		"dev",
+		"developer",
+		"owner",
+		"founder",
+		"co-owner",
+		"lead",
+		"manager",
+		"mod",
+		"moderator",
+		"staff",
+		"creator"
+	},
+	HopRetryDelay = 2.5
+}
+
+-- ==========================================
+-- PALET WARNA MERRY CHRISTMAS
+-- ==========================================
+local XMAS_THEME = {
+	FrameTop = Color3.fromRGB(36, 14, 18),
+	FrameBottom = Color3.fromRGB(14, 34, 24),
+	PanelBg = Color3.fromRGB(24, 16, 18),
+	StrokeGold = Color3.fromRGB(255, 206, 92),
+	StrokeSoft = Color3.fromRGB(165, 62, 72),
+	TextSnow = Color3.fromRGB(255, 250, 245),
+	TextGold = Color3.fromRGB(255, 218, 120),
+	TextFrost = Color3.fromRGB(185, 245, 225),
+	BtnOn = Color3.fromRGB(34, 155, 82),
+	BtnOff = Color3.fromRGB(185, 38, 48),
+	BtnWarn = Color3.fromRGB(218, 132, 26),
+	BtnPine = Color3.fromRGB(26, 78, 54),
+	BtnHolly = Color3.fromRGB(128, 30, 42),
+	BtnGoldAccent = Color3.fromRGB(186, 126, 26),
+	BtnNeutral = Color3.fromRGB(48, 34, 38)
+}
+
+local isRunning = false
+local isRestartingBaseCamp = false
+local isMinimized = false
+local isPausedForStaff = false
+local isHoppingServer = false
+local tweenSpeed = CONFIG.StartSpeed
+local currentTween = nil
+local activeConnections = {}
+local staffRankNumbers = {}
+local activeStaffInServer = {}
+
+local obbyCourse = workspace:WaitForChild("ObbyCourse")
+local checkpointsFolder = obbyCourse:WaitForChild("Checkpoints")
+
+local function canUseFileSystem()
+	return typeof(writefile) == "function" and typeof(readfile) == "function"
+end
+
+local function hasSavedSettingsFile()
+	if typeof(isfile) == "function" then
+		local ok, exists = pcall(isfile, SETTINGS_FILE)
+		return ok and exists == true
+	end
+	return false
+end
+
+local function getSessionCache()
+	if typeof(getgenv) == "function" then
+		local env = getgenv()
+		env.__ObbyTweenSavedSettings = env.__ObbyTweenSavedSettings or {}
+		return env.__ObbyTweenSavedSettings
+	end
+	return nil
+end
+
+local function saveSettings()
+	local payload = {
+		StaffActionMode = CONFIG.StaffActionMode,
+		TweenSpeed = tweenSpeed,
+		UseNearestStart = CONFIG.UseNearestStart,
+		IsMinimized = isMinimized
+	}
+
+	local cache = getSessionCache()
+	if cache then
+		cache.StaffActionMode = payload.StaffActionMode
+		cache.TweenSpeed = payload.TweenSpeed
+		cache.UseNearestStart = payload.UseNearestStart
+		cache.IsMinimized = payload.IsMinimized
+	end
+
+	if canUseFileSystem() then
+		local okEncode, encoded = pcall(function()
+			return HttpService:JSONEncode(payload)
+		end)
+		if okEncode and type(encoded) == "string" then
+			pcall(writefile, SETTINGS_FILE, encoded)
+		end
+	end
+end
+
+local function loadSettings()
+	local loaded = nil
+	local cache = getSessionCache()
+
+	if canUseFileSystem() and hasSavedSettingsFile() then
+		local okRead, raw = pcall(readfile, SETTINGS_FILE)
+		if okRead and type(raw) == "string" and raw ~= "" then
+			local okDecode, decoded = pcall(function()
+				return HttpService:JSONDecode(raw)
+			end)
+			if okDecode and type(decoded) == "table" then
+				loaded = decoded
+			end
+		end
+	end
+
+	if not loaded and cache and next(cache) ~= nil then
+		loaded = cache
+	end
+
+	if type(loaded) == "table" then
+		if loaded.StaffActionMode == "HOP" or loaded.StaffActionMode == "PAUSE" or loaded.StaffActionMode == "OFF" then
+			CONFIG.StaffActionMode = loaded.StaffActionMode
+		end
+		if type(loaded.TweenSpeed) == "number" then
+			tweenSpeed = math.clamp(math.floor(loaded.TweenSpeed), CONFIG.MinSpeed, CONFIG.MaxSpeed)
+		end
+		if type(loaded.UseNearestStart) == "boolean" then
+			CONFIG.UseNearestStart = loaded.UseNearestStart
+		end
+		if type(loaded.IsMinimized) == "boolean" then
+			isMinimized = loaded.IsMinimized
+		end
+	end
+end
+
+loadSettings()
+
+-- ==========================================
+-- FUNGSI DETEKSI ADMIN / DEVELOPER & SERVER HOP
+-- ==========================================
+local function hasActiveStaff()
+	if CONFIG.StaffActionMode == "OFF" then return false, nil end
+	for targetPlr, info in pairs(activeStaffInServer) do
+		if targetPlr and targetPlr.Parent == Players then
+			return true, info
+		else
+			activeStaffInServer[targetPlr] = nil
+		end
+	end
+	return false, nil
+end
+
+local function isStaffRoleName(roleName)
+	if type(roleName) ~= "string" then return false end
+	local lowerRole = string.lower(roleName)
+	for _, kw in ipairs(CONFIG.StaffRoleKeywords) do
+		if string.find(lowerRole, kw, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function cacheGroupStaffRanks()
+	table.clear(staffRankNumbers)
+	local ok, groupInfo = pcall(function()
+		return GroupService:GetGroupInfoAsync(CONFIG.TargetGroupId)
+	end)
+	if ok and groupInfo and type(groupInfo.Roles) == "table" then
+		for _, role in ipairs(groupInfo.Roles) do
+			local rankNum = tonumber(role.Rank)
+			local roleName = role.Name
+			if rankNum and (rankNum >= CONFIG.MinStaffRank or isStaffRoleName(roleName)) then
+				staffRankNumbers[rankNum] = roleName or ("Rank " .. rankNum)
+			end
+		end
+	end
+end
+
+local function evaluatePlayerStaffStatus(targetPlayer)
+	if not targetPlayer or targetPlayer == player then return false, nil end
+
+	local okRank, rank = pcall(function()
+		return targetPlayer:GetRankInGroup(CONFIG.TargetGroupId)
+	end)
+	local okRole, roleName = pcall(function()
+		return targetPlayer:GetRoleInGroup(CONFIG.TargetGroupId)
+	end)
+
+	rank = okRank and tonumber(rank) or 0
+	roleName = okRole and tostring(roleName) or ""
+
+	if rank > 0 and (staffRankNumbers[rank] or rank >= CONFIG.MinStaffRank or isStaffRoleName(roleName)) then
+		return true, string.format("%s (%s | Rank %d)", targetPlayer.Name, roleName ~= "" and roleName or "Staff", rank)
+	end
+
+	return false, nil
+end
+
+local function getRequestFunction()
+	if typeof(request) == "function" then
+		return request
+	end
+	if typeof(http_request) == "function" then
+		return http_request
+	end
+	if typeof(syn) == "table" and typeof(syn.request) == "function" then
+		return syn.request
+	end
+	return nil
+end
+
+local function fetchRemoteSource(url)
+	local reqFunc = getRequestFunction()
+	if reqFunc then
+		local ok, res = pcall(function()
+			return reqFunc({
+				Url = url,
+				Method = "GET"
+			})
+		end)
+		if ok and res and type(res.Body) == "string" and res.Body ~= "" then
+			return res.Body
+		end
+	end
+
+	local okGet, raw = pcall(function()
+		return game:HttpGet(url)
+	end)
+	if okGet and type(raw) == "string" and raw ~= "" then
+		return raw
+	end
+
+	return nil
+end
+
+local function findQuietestServerJobId(placeId)
+	local url = string.format(
+		"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100",
+		placeId
+	)
+
+	local bodyText = fetchRemoteSource(url)
+	if not bodyText then
+		return nil, nil
+	end
+
+	local okDecode, decoded = pcall(function()
+		return HttpService:JSONDecode(bodyText)
+	end)
+	if not okDecode or type(decoded) ~= "table" or type(decoded.data) ~= "table" then
+		return nil, nil
+	end
+
+	local bestJobId = nil
+	local lowestPlayers = math.huge
+
+	for _, srv in ipairs(decoded.data) do
+		local jobId = srv.id
+		local playing = tonumber(srv.playing)
+		local maxPlayers = tonumber(srv.maxPlayers) or math.huge
+
+		if type(jobId) == "string"
+			and jobId ~= ""
+			and jobId ~= game.JobId
+			and playing
+			and playing > 0
+			and playing < maxPlayers
+		then
+			if playing < lowestPlayers then
+				lowestPlayers = playing
+				bestJobId = jobId
+			end
+		end
+	end
+
+	return bestJobId, lowestPlayers
+end
+
+-- ==========================================
+-- FUNGSI UTILITI & VERIFIKASI CHECKPOINT
+-- ==========================================
+local function clearConnections()
+	for _, conn in ipairs(activeConnections) do
+		if conn.Connected then
+			conn:Disconnect()
+		end
+	end
+	table.clear(activeConnections)
+end
+
+local function setCharacterNoclip(character, enabled)
+	if not character then return end
+	for _, part in ipairs(character:GetDescendants()) do
+		if part:IsA("BasePart") then
+			if part.Name ~= "HumanoidRootPart" then
+				part.CanCollide = not enabled
+			end
+		end
+	end
+end
+
+local function pauseActiveMotionForStaff()
+	clearConnections()
+	if currentTween then
+		currentTween:Cancel()
+		currentTween = nil
+	end
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if hum then
+		hum.PlatformStand = false
+	end
+	if hrp then
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+	end
+	setCharacterNoclip(char, false)
+end
+
+local function stopTween()
+	isRunning = false
+	isRestartingBaseCamp = false
+	pauseActiveMotionForStaff()
+end
+
+local function getCheckpointObj(index)
+	local cpName = string.format("Checkpoint_%03d", index)
+	return checkpointsFolder:FindFirstChild(cpName), cpName
+end
+
+local function getCheckpointTouchPart(checkpointObj)
+	if not checkpointObj then return nil end
+	if checkpointObj:IsA("BasePart") then
+		return checkpointObj
+	end
+	return checkpointObj.PrimaryPart or checkpointObj:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function getTargetCFrame(index, checkpointObj, hrp)
+	if index == CONFIG.RestartCheckpoint and CONFIG.CP100Position then
+		local lookCF = hrp and hrp.CFrame or CFrame.identity
+		return CFrame.new(CONFIG.CP100Position) * (lookCF - lookCF.Position)
+	end
+
+	if not checkpointObj then return nil end
+
+	if checkpointObj:IsA("Model") then
+		local cf, size = checkpointObj:GetBoundingBox()
+		return CFrame.new(cf.Position + Vector3.new(0, (size.Y * 0.5) + CONFIG.HeightOffset, 0))
+	elseif checkpointObj:IsA("BasePart") then
+		return CFrame.new(checkpointObj.Position + Vector3.new(0, (checkpointObj.Size.Y * 0.5) + CONFIG.HeightOffset, 0))
+	end
+
+	local innerPart = checkpointObj:FindFirstChildWhichIsA("BasePart", true)
+	if innerPart then
+		return CFrame.new(innerPart.Position + Vector3.new(0, (innerPart.Size.Y * 0.5) + CONFIG.HeightOffset, 0))
+	end
+
+	return nil
+end
+
+local function getCurrentPlayerStage()
+	local stageKeywords = {"stage", "checkpoint", "cp", "level"}
+
+	local leaderstats = player:FindFirstChild("leaderstats")
+	if leaderstats then
+		for _, child in ipairs(leaderstats:GetChildren()) do
+			if child:IsA("IntValue") or child:IsA("NumberValue") then
+				local lowerName = string.lower(child.Name)
+				for _, kw in ipairs(stageKeywords) do
+					if string.find(lowerName, kw, 1, true) then
+						return child.Value
+					end
+				end
+			elseif child:IsA("StringValue") then
+				local num = tonumber(string.match(child.Value, "%d+"))
+				if num then
+					return num
+				end
+			end
+		end
+	end
+
+	for _, child in ipairs(player:GetChildren()) do
+		if child:IsA("IntValue") or child:IsA("NumberValue") then
+			local lowerName = string.lower(child.Name)
+			for _, kw in ipairs(stageKeywords) do
+				if string.find(lowerName, kw, 1, true) then
+					return child.Value
+				end
+			end
+		end
+	end
+
+	for attrName, attrVal in pairs(player:GetAttributes()) do
+		if type(attrVal) == "number" then
+			local lowerName = string.lower(attrName)
+			for _, kw in ipairs(stageKeywords) do
+				if string.find(lowerName, kw, 1, true) then
+					return attrVal
+				end
+			end
+		end
+	end
+
+	return nil
+end
+
+local function isCheckpointClaimed(expectedIndex)
+	local currentStage = getCurrentPlayerStage()
+	if currentStage ~= nil then
+		return currentStage >= expectedIndex, currentStage
+	end
+	return nil, nil
+end
+
+local function triggerTouchOnCheckpoint(character, checkpointObj)
+	if not character or not checkpointObj then return end
+	local hrp = character:FindFirstChild("HumanoidRootPart")
+	local touchPart = getCheckpointTouchPart(checkpointObj)
+	if not hrp or not touchPart then return end
+
+	if typeof(firetouchinterest) == "function" then
+		pcall(function()
+			firetouchinterest(hrp, touchPart, 0)
+			task.wait(0.05)
+			firetouchinterest(hrp, touchPart, 1)
+		end)
+	end
+end
+
+-- ==========================================
+-- MEMBINA GUI MERRY CHRISTMAS + TOGGLE STAFF + ALL SERVER + MINIMIZE
+-- ==========================================
+local function createButton(parent, text, size, pos, bgColor, textSize, strokeColor)
+	local btn = Instance.new("TextButton")
+	btn.Size = size
+	btn.Position = pos
+	btn.BackgroundColor3 = bgColor
+	btn.Text = text
+	btn.TextColor3 = XMAS_THEME.TextSnow
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = textSize or 12
+	btn.AutoButtonColor = true
+	btn.Parent = parent
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 7)
+	corner.Parent = btn
+
+	local btnStroke = Instance.new("UIStroke")
+	btnStroke.Color = strokeColor or XMAS_THEME.StrokeSoft
+	btnStroke.Thickness = 1
+	btnStroke.Transparency = 0.25
+	btnStroke.Parent = btn
+
+	local btnGrad = Instance.new("UIGradient")
+	btnGrad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(205, 205, 205))
+	})
+	btnGrad.Rotation = 90
+	btnGrad.Parent = btn
+
+	return btn
+end
+
+if playerGui:FindFirstChild("ObbyTweenGUI") then
+	playerGui.ObbyTweenGUI:Destroy()
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "ObbyTweenGUI"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = playerGui
+
+local fullSize = UDim2.new(0, 260, 0, 264)
+local miniSize = UDim2.new(0, 50, 0, 50)
+
+local frame = Instance.new("Frame")
+frame.Size = fullSize
+frame.Position = UDim2.new(0.5, -130, 0.15, 0)
+frame.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.Draggable = true
+frame.Parent = screenGui
+
+local frameGradient = Instance.new("UIGradient")
+frameGradient.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, XMAS_THEME.FrameTop),
+	ColorSequenceKeypoint.new(0.5, XMAS_THEME.PanelBg),
+	ColorSequenceKeypoint.new(1, XMAS_THEME.FrameBottom)
+})
+frameGradient.Rotation = 135
+frameGradient.Parent = frame
+
+local frameCorner = Instance.new("UICorner")
+frameCorner.CornerRadius = UDim.new(0, 12)
+frameCorner.Parent = frame
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = XMAS_THEME.StrokeGold
+stroke.Thickness = 1.5
+stroke.Parent = frame
+
+local garlandBar = Instance.new("Frame")
+garlandBar.Size = UDim2.new(1, -16, 0, 3)
+garlandBar.Position = UDim2.new(0, 8, 0, 32)
+garlandBar.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+garlandBar.BorderSizePixel = 0
+garlandBar.Parent = frame
+
+local garlandCorner = Instance.new("UICorner")
+garlandCorner.CornerRadius = UDim.new(1, 0)
+garlandCorner.Parent = garlandBar
+
+local garlandGrad = Instance.new("UIGradient")
+garlandGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(225, 48, 58)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 212, 95)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(45, 175, 92))
+})
+garlandGrad.Parent = garlandBar
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -48, 0, 26)
+title.Position = UDim2.new(0, 10, 0, 5)
+title.BackgroundTransparency = 1
+title.Text = "🎄 Auto Obby Ultimate Shopping"
+title.TextColor3 = XMAS_THEME.TextGold
+title.Font = Enum.Font.GothamBold
+title.TextSize = 13
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = frame
+
+local minimizeBtn = createButton(
+	frame,
+	"❄",
+	UDim2.new(0, 26, 0, 24),
+	UDim2.new(1, -35, 0, 6),
+	XMAS_THEME.BtnPine,
+	13,
+	XMAS_THEME.StrokeGold
+)
+
+local miniIconBtn = createButton(
+	frame,
+	"🎄",
+	UDim2.new(1, 0, 1, 0),
+	UDim2.new(0, 0, 0, 0),
+	XMAS_THEME.BtnOff,
+	18,
+	XMAS_THEME.StrokeGold
+)
+miniIconBtn.Visible = false
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, -16, 0, 20)
+statusLabel.Position = UDim2.new(0, 8, 0, 38)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Text = "✨ Target: Menunggu..."
+statusLabel.TextColor3 = XMAS_THEME.TextFrost
+statusLabel.Font = Enum.Font.GothamMedium
+statusLabel.TextSize = 12
+statusLabel.Parent = frame
+
+local toggleBtn = createButton(
+	frame,
+	"STATUS: OFF",
+	UDim2.new(0.88, 0, 0, 32),
+	UDim2.new(0.06, 0, 0, 61),
+	XMAS_THEME.BtnOff,
+	13,
+	XMAS_THEME.StrokeGold
+)
+
+local modeBtn = createButton(
+	frame,
+	CONFIG.UseNearestStart and "🎅 Mula: Terdekat" or "🎅 Mula: Dari 001",
+	UDim2.new(0.88, 0, 0, 24),
+	UDim2.new(0.06, 0, 0, 99),
+	XMAS_THEME.BtnPine,
+	11,
+	XMAS_THEME.StrokeSoft
+)
+
+local staffModeBtn = createButton(
+	frame,
+	"🔔 Staff: PAUSE DI TEMPAT",
+	UDim2.new(0.88, 0, 0, 24),
+	UDim2.new(0.06, 0, 0, 128),
+	XMAS_THEME.BtnWarn,
+	11,
+	XMAS_THEME.StrokeGold
+)
+
+local allServerBtn = createButton(
+	frame,
+	"🎁 All Server Browser",
+	UDim2.new(0.88, 0, 0, 24),
+	UDim2.new(0.06, 0, 0, 157),
+	XMAS_THEME.BtnHolly,
+	11,
+	XMAS_THEME.StrokeGold
+)
+
+local speedLabel = Instance.new("TextLabel")
+speedLabel.Size = UDim2.new(1, -16, 0, 20)
+speedLabel.Position = UDim2.new(0, 8, 0, 185)
+speedLabel.BackgroundTransparency = 1
+speedLabel.Text = "❄️ Kelajuan: " .. tweenSpeed .. " studs/s"
+speedLabel.TextColor3 = XMAS_THEME.TextSnow
+speedLabel.Font = Enum.Font.GothamMedium
+speedLabel.TextSize = 12
+speedLabel.Parent = frame
+
+local minusBtn = createButton(
+	frame,
+	"- Perlahan",
+	UDim2.new(0.42, 0, 0, 28),
+	UDim2.new(0.06, 0, 0, 210),
+	XMAS_THEME.BtnNeutral,
+	12,
+	XMAS_THEME.StrokeSoft
+)
+
+local plusBtn = createButton(
+	frame,
+	"+ Laju",
+	UDim2.new(0.42, 0, 0, 28),
+	UDim2.new(0.52, 0, 0, 210),
+	XMAS_THEME.BtnGoldAccent,
+	12,
+	XMAS_THEME.StrokeGold
+)
+
+local fullElements = {
+	title,
+	garlandBar,
+	minimizeBtn,
+	statusLabel,
+	toggleBtn,
+	modeBtn,
+	staffModeBtn,
+	allServerBtn,
+	speedLabel,
+	minusBtn,
+	plusBtn
+}
+
+local function updateStaffModeButtonVisual()
+	if CONFIG.StaffActionMode == "HOP" then
+		staffModeBtn.Text = "🛷 Staff: SERVER HOP"
+		staffModeBtn.BackgroundColor3 = XMAS_THEME.BtnOff
+	elseif CONFIG.StaffActionMode == "PAUSE" then
+		staffModeBtn.Text = "🔔 Staff: PAUSE DI TEMPAT"
+		staffModeBtn.BackgroundColor3 = XMAS_THEME.BtnWarn
+	else
+		staffModeBtn.Text = "⛄ Staff: OFF"
+		staffModeBtn.BackgroundColor3 = XMAS_THEME.BtnNeutral
+	end
+end
+
+local function setMinimizedState(minimized, shouldSave)
+	isMinimized = minimized
+	if isMinimized then
+		for _, el in ipairs(fullElements) do
+			el.Visible = false
+		end
+		miniIconBtn.Visible = true
+		frame.Size = miniSize
+		frameCorner.CornerRadius = UDim.new(0, 25)
+	else
+		miniIconBtn.Visible = false
+		frame.Size = fullSize
+		frameCorner.CornerRadius = UDim.new(0, 12)
+		for _, el in ipairs(fullElements) do
+			el.Visible = true
+		end
+	end
+	if shouldSave ~= false then
+		saveSettings()
+	end
+end
+
+local isLoadingAllServer = false
+local function launchAllServerBrowser()
+	if isLoadingAllServer then return end
+	isLoadingAllServer = true
+	allServerBtn.Text = "🎁 Memuat Server..."
+	statusLabel.Text = "🎁 Mengambil All Server Browser..."
+
+	task.spawn(function()
+		local sourceCode = fetchRemoteSource(ALL_SERVER_SCRIPT_URL)
+		if not sourceCode then
+			allServerBtn.Text = "🎁 All Server Browser"
+			statusLabel.Text = "🎄 Gagal ambil skrip All Server!"
+			isLoadingAllServer = false
+			return
+		end
+
+		local compiledFn, loadErr = loadstring(sourceCode)
+		if not compiledFn then
+			allServerBtn.Text = "🎁 All Server Browser"
+			statusLabel.Text = "🎄 Error load All Server!"
+			warn("[All Server] Loadstring error: " .. tostring(loadErr))
+			isLoadingAllServer = false
+			return
+		end
+
+		local runOk, runErr = pcall(compiledFn)
+		if not runOk then
+			allServerBtn.Text = "🎁 All Server Browser"
+			statusLabel.Text = "🎄 Error jalan All Server!"
+			warn("[All Server] Runtime error: " .. tostring(runErr))
+		else
+			allServerBtn.Text = "🎁 All Server Browser"
+			statusLabel.Text = "🎄 All Server Browser aktif!"
+		end
+
+		isLoadingAllServer = false
+	end)
+end
+
+local function performServerHop(staffInfo)
+	if isHoppingServer then return end
+	isHoppingServer = true
+
+	stopTween()
+	toggleBtn.Text = "🛷 HOPPING..."
+	toggleBtn.BackgroundColor3 = XMAS_THEME.BtnWarn
+	miniIconBtn.BackgroundColor3 = XMAS_THEME.BtnWarn
+	statusLabel.Text = "🔔 Staff terdeteksi! Cari server sepi..."
+	if staffInfo then
+		warn("[Anti-Staff] Terdeteksi: " .. staffInfo .. " -> Server hop ke server sepi.")
+	end
+
+	task.spawn(function()
+		local placeId = game.PlaceId
+		while true do
+			local quietJobId, countPlayers = findQuietestServerJobId(placeId)
+
+			local options = Instance.new("TeleportOptions")
+			options.ShouldReserveServer = false
+			if quietJobId then
+				options.ServerInstanceId = quietJobId
+				statusLabel.Text = string.format("🛷 Hop ke server sepi (%d pemain)...", countPlayers or 0)
+			else
+				statusLabel.Text = "🛷 Hop ke server baru..."
+			end
+
+			local okAsync = pcall(function()
+				TeleportService:TeleportAsync(placeId, {player}, options)
+			end)
+
+			if not okAsync then
+				pcall(function()
+					TeleportService:Teleport(placeId, player)
+				end)
+			end
+
+			task.wait(CONFIG.HopRetryDelay)
+		end
+	end)
+end
+
+local function handleStaffDetected(staffInfo)
+	if not staffInfo or isHoppingServer then return false end
+	if CONFIG.StaffActionMode == "HOP" then
+		performServerHop(staffInfo)
+		return true
+	elseif CONFIG.StaffActionMode == "PAUSE" then
+		if isRunning and not isPausedForStaff then
+			isPausedForStaff = true
+			pauseActiveMotionForStaff()
+		end
+		if isRunning then
+			toggleBtn.Text = "🔔 PAUSED (STAFF)"
+			toggleBtn.BackgroundColor3 = XMAS_THEME.BtnWarn
+			miniIconBtn.BackgroundColor3 = XMAS_THEME.BtnWarn
+			statusLabel.Text = "⛄ Diam: Ada " .. staffInfo
+		end
+		return true
+	end
+	return false
+end
+
+local function refreshStaffState()
+	if isHoppingServer then return end
+
+	if CONFIG.StaffActionMode == "OFF" then
+		if isPausedForStaff then
+			isPausedForStaff = false
+			if isRunning then
+				toggleBtn.Text = "🎄 STATUS: ON"
+				toggleBtn.BackgroundColor3 = XMAS_THEME.BtnOn
+				miniIconBtn.BackgroundColor3 = XMAS_THEME.BtnOn
+			end
+		end
+		return
+	end
+
+	local staffPresent, staffInfo = hasActiveStaff()
+	if staffPresent then
+		handleStaffDetected(staffInfo)
+	elseif isPausedForStaff then
+		isPausedForStaff = false
+		if isRunning then
+			toggleBtn.Text = "🎄 STATUS: ON"
+			toggleBtn.BackgroundColor3 = XMAS_THEME.BtnOn
+			miniIconBtn.BackgroundColor3 = XMAS_THEME.BtnOn
+			statusLabel.Text = "✨ Staff keluar -> Melanjutkan..."
+		end
+	end
+end
+
+local function waitIfStaffPresent()
+	while isRunning and not isHoppingServer and CONFIG.StaffActionMode ~= "OFF" do
+		local staffPresent, staffInfo = hasActiveStaff()
+		if not staffPresent then
+			if isPausedForStaff then
+				isPausedForStaff = false
+				toggleBtn.Text = "🎄 STATUS: ON"
+				toggleBtn.BackgroundColor3 = XMAS_THEME.BtnOn
+				miniIconBtn.BackgroundColor3 = XMAS_THEME.BtnOn
+			end
+			return true
+		end
+
+		if CONFIG.StaffActionMode == "HOP" then
+			performServerHop(staffInfo)
+			return false
+		end
+
+		if not isPausedForStaff then
+			isPausedForStaff = true
+			pauseActiveMotionForStaff()
+		end
+
+		toggleBtn.Text = "🔔 PAUSED (STAFF)"
+		toggleBtn.BackgroundColor3 = XMAS_THEME.BtnWarn
+		miniIconBtn.BackgroundColor3 = XMAS_THEME.BtnWarn
+		statusLabel.Text = "⛄ Diam: Ada " .. (staffInfo or "Admin/Dev")
+		task.wait(0.35)
+	end
+	return isRunning and not isHoppingServer
+end
+
+-- ==========================================
+-- VERIFIKASI CHECKPOINT & NAVIGASI
+-- ==========================================
+local function ensureCheckpointClaimed(index, checkpointObj, cpName)
+	if not waitIfStaffPresent() then return false end
+
+	local character = player.Character
+	local hrp = character and character:FindFirstChild("HumanoidRootPart")
+	local touchPart = getCheckpointTouchPart(checkpointObj)
+
+	local initialClaimed, currentVal = isCheckpointClaimed(index)
+	if initialClaimed == true then
+		return true
+	elseif initialClaimed == nil then
+		triggerTouchOnCheckpoint(character, checkpointObj)
+		return true
+	end
+
+	for _ = 1, CONFIG.MaxVerifyRetries do
+		if not isRunning or isHoppingServer then return false end
+		if not waitIfStaffPresent() then return false end
+
+		character = player.Character
+		hrp = character and character:FindFirstChild("HumanoidRootPart")
+
+		statusLabel.Text = string.format("❄️ Verifikasi %s (CP %s/%d)...", cpName, tostring(currentVal or "?"), index)
+		triggerTouchOnCheckpoint(character, checkpointObj)
+
+		if hrp and touchPart then
+			local exactTouchPos = touchPart.Position + Vector3.new(0, (touchPart.Size.Y * 0.5) + 1.5, 0)
+			hrp.CFrame = CFrame.new(exactTouchPos) * (hrp.CFrame - hrp.CFrame.Position)
+			hrp.AssemblyLinearVelocity = Vector3.zero
+		end
+
+		local deadline = os.clock() + (CONFIG.CheckpointVerifyTimeout / CONFIG.MaxVerifyRetries)
+		while isRunning and not isHoppingServer and os.clock() < deadline do
+			if hasActiveStaff() then
+				if not waitIfStaffPresent() then return false end
+				break
+			end
+			local claimed, latestStage = isCheckpointClaimed(index)
+			currentVal = latestStage
+			if claimed == true then
+				statusLabel.Text = string.format("🎄 Terverifikasi: %s (CP %d)", cpName, latestStage)
+				return true
+			end
+			task.wait(0.1)
+		end
+	end
+
+	return isCheckpointClaimed(index) == true
+end
+
+local function findNearestCheckpointIndex(hrp)
+	if not hrp then return 1 end
+	local bestIndex = 1
+	local shortestDist = math.huge
+
+	for i = 1, CONFIG.MaxCheckpoint do
+		local cp = getCheckpointObj(i)
+		local targetCF = getTargetCFrame(i, cp, hrp)
+		if targetCF then
+			local dist = (hrp.Position - targetCF.Position).Magnitude
+			if dist < shortestDist then
+				shortestDist = dist
+				bestIndex = i
+			end
+		end
+	end
+
+	return bestIndex
+end
+
+local function isRunAgainGuiVisible()
+	local gui = playerGui:FindFirstChild("ObbyWindowsGui")
+	if gui and gui:IsA("ScreenGui") and not gui.Enabled then
+		return false
+	end
+
+	local finishOverlay = gui and gui:FindFirstChild("FinishOverlay")
+	if finishOverlay and finishOverlay:IsA("GuiObject") and not finishOverlay.Visible then
+		return false
+	end
+
+	local window = finishOverlay and finishOverlay:FindFirstChild("Window")
+	if window and window:IsA("GuiObject") and not window.Visible then
+		return false
+	end
+
+	local runAgain = window and window:FindFirstChild("RunAgain")
+	if not runAgain then
+		return false
+	end
+
+	if runAgain:IsA("GuiObject") and not runAgain.Visible then
+		return false
+	end
+
+	return true
+end
+
+local function hideFinishOverlayGui()
+	local gui = playerGui:FindFirstChild("ObbyWindowsGui")
+	local finishOverlay = gui and gui:FindFirstChild("FinishOverlay")
+	if finishOverlay and finishOverlay:IsA("GuiObject") then
+		finishOverlay.Visible = false
+	end
+end
+
+local function waitForRunAgainGui(timeout)
+	local deadline = os.clock() + (timeout or 15)
+	while isRunning and not isHoppingServer and os.clock() < deadline do
+		if not waitIfStaffPresent() then return false end
+		if isRunAgainGuiVisible() then
+			return true
+		end
+		task.wait(0.1)
+	end
+	return false
+end
+
+local function fireStartAgainRemote()
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local obbyRequest = remotes and remotes:FindFirstChild("ObbyRequest")
+	if obbyRequest and obbyRequest:IsA("RemoteEvent") then
+		local args = {
+			"StartAgain"
+		}
+		obbyRequest:FireServer(unpack(args))
+		return true
+	end
+	return false
+end
+
+local function waitForReturnToStart(prevPos, timeout)
+	local deadline = os.clock() + (timeout or 6)
+	while isRunning and not isHoppingServer and os.clock() < deadline do
+		if not waitIfStaffPresent() then return nil, nil, nil end
+		local char = player.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if hrp and prevPos then
+			local movedFar = (hrp.Position - prevPos).Magnitude > 25
+			local nearCp1 = false
+			local cp1 = getCheckpointObj(1)
+			local cp1CF = getTargetCFrame(1, cp1, hrp)
+			if cp1CF and (hrp.Position - cp1CF.Position).Magnitude < 45 then
+				nearCp1 = true
+			end
+			if movedFar or nearCp1 then
+				return char, hrp, char:FindFirstChildOfClass("Humanoid")
+			end
+		end
+		task.wait(0.1)
+	end
+
+	local char = player.Character
+	return char, char and char:FindFirstChild("HumanoidRootPart"), char and char:FindFirstChildOfClass("Humanoid")
+end
+
+-- ==========================================
+-- LOGIK TWEEN (NAIK TINGGI -> LINTAS -> DROP)
+-- ==========================================
+local function runSingleTweenSegment(hrp, humanoid, character, goalCFrame, easingStyle)
+	if not waitIfStaffPresent() then return false end
+	if not isRunning or isHoppingServer or not character.Parent or humanoid.Health <= 0 then
+		return false
+	end
+
+	local distance = (hrp.Position - goalCFrame.Position).Magnitude
+	local duration = math.max(distance / tweenSpeed, 0.14)
+
+	local tweenInfo = TweenInfo.new(
+		duration,
+		easingStyle or Enum.EasingStyle.Linear,
+		Enum.EasingDirection.Out
+	)
+
+	currentTween = TweenService:Create(hrp, tweenInfo, {CFrame = goalCFrame})
+
+	local finished = false
+	local completedConn = currentTween.Completed:Connect(function()
+		finished = true
+	end)
+
+	local hbConn = RunService.Heartbeat:Connect(function()
+		if hasActiveStaff() then
+			if currentTween then
+				currentTween:Cancel()
+			end
+			finished = true
+			return
+		end
+		if not isRunning or isHoppingServer or not character.Parent or humanoid.Health <= 0 then
+			if currentTween then
+				currentTween:Cancel()
+			end
+			finished = true
+			return
+		end
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+	end)
+
+	table.insert(activeConnections, completedConn)
+	table.insert(activeConnections, hbConn)
+
+	currentTween:Play()
+
+	while not finished and isRunning and not isHoppingServer do
+		if hasActiveStaff() then
+			if currentTween then
+				currentTween:Cancel()
+			end
+			break
+		end
+		task.wait()
+	end
+
+	if completedConn.Connected then completedConn:Disconnect() end
+	if hbConn.Connected then hbConn:Disconnect() end
+
+	if hasActiveStaff() then
+		if not waitIfStaffPresent() then return false end
+		return "PAUSED_RETRY"
+	end
+
+	return isRunning and not isHoppingServer and (humanoid.Health > 0)
+end
+
+local function tweenToCheckpointArc(index, checkpointObj, useNormalTween)
+	if not waitIfStaffPresent() then return false end
+
+	local character = player.Character
+	local hrp = character and character:FindFirstChild("HumanoidRootPart")
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not hrp or not humanoid or humanoid.Health <= 0 then return false end
+
+	local targetCFrame = getTargetCFrame(index, checkpointObj, hrp)
+	if not targetCFrame then return false end
+
+	humanoid.PlatformStand = true
+	hrp.Anchored = false
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+	setCharacterNoclip(character, true)
+
+	local res = false
+
+	if useNormalTween then
+		res = runSingleTweenSegment(hrp, humanoid, character, targetCFrame, Enum.EasingStyle.Linear)
+	else
+		local safeTopY = math.max(hrp.Position.Y, targetCFrame.Position.Y) + CONFIG.ArcHeight
+		local liftCFrame = CFrame.new(hrp.Position.X, safeTopY, hrp.Position.Z)
+		local overheadTargetCFrame = CFrame.new(targetCFrame.Position.X, safeTopY, targetCFrame.Position.Z)
+
+		res = runSingleTweenSegment(hrp, humanoid, character, liftCFrame, Enum.EasingStyle.Sine)
+		if res == true then
+			res = runSingleTweenSegment(hrp, humanoid, character, overheadTargetCFrame, Enum.EasingStyle.Linear)
+		end
+		if res == true then
+			res = runSingleTweenSegment(hrp, humanoid, character, targetCFrame, Enum.EasingStyle.Quad)
+		end
+	end
+
+	setCharacterNoclip(character, false)
+	if humanoid and humanoid.Parent then
+		humanoid.PlatformStand = false
+		hrp.AssemblyLinearVelocity = Vector3.zero
+	end
+
+	return res
+end
+
+local function waitBaseCampCountdown(seconds)
+	isRestartingBaseCamp = true
+	for remaining = seconds, 1, -1 do
+		if not isRunning or isHoppingServer then
+			isRestartingBaseCamp = false
+			return false
+		end
+		if not waitIfStaffPresent() then
+			isRestartingBaseCamp = false
+			return false
+		end
+		statusLabel.Text = "🎄 Base Camp: Jeda " .. remaining .. "s..."
+		task.wait(1)
+	end
+	isRestartingBaseCamp = false
+	return isRunning and not isHoppingServer
+end
+
+local function startObbyTween()
+	task.spawn(function()
+		local forceStartFromOne = false
+
+		while isRunning and not isHoppingServer do
+			if not waitIfStaffPresent() then break end
+
+			local character = player.Character or player.CharacterAdded:Wait()
+			local hrp = character:WaitForChild("HumanoidRootPart", 10)
+			local humanoid = character:WaitForChild("Humanoid", 10)
+
+			if not hrp or not humanoid then
+				task.wait(0.5)
+				continue
+			end
+
+			local startIndex = 1
+			if forceStartFromOne then
+				startIndex = 1
+				forceStartFromOne = false
+			else
+				local currentStage = getCurrentPlayerStage()
+				if currentStage and currentStage >= 1 and currentStage < CONFIG.MaxCheckpoint then
+					startIndex = currentStage + 1
+				elseif CONFIG.UseNearestStart and hrp then
+					startIndex = findNearestCheckpointIndex(hrp)
+				end
+			end
+
+			local completedCycle = false
+			local i = startIndex
+
+			while i <= CONFIG.MaxCheckpoint and isRunning and not isHoppingServer do
+				if not waitIfStaffPresent() then break end
+
+				character = player.Character
+				hrp = character and character:FindFirstChild("HumanoidRootPart")
+				humanoid = character and character:FindFirstChildOfClass("Humanoid")
+				if not hrp or not humanoid or humanoid.Health <= 0 then
+					break
+				end
+
+				local checkpoint, cpName = getCheckpointObj(i)
+				local targetCF = getTargetCFrame(i, checkpoint, hrp)
+
+				if targetCF then
+					local isNormalCP = CONFIG.NormalTweenCheckpoints[i] == true
+					statusLabel.Text = isNormalCP and ("❄️ Normal -> " .. cpName) or ("🛷 Arc -> Drop: " .. cpName)
+
+					local tweenResult = tweenToCheckpointArc(i, checkpoint, isNormalCP)
+					if tweenResult == "PAUSED_RETRY" then
+						continue
+					end
+					if not tweenResult then break end
+
+					local verified = ensureCheckpointClaimed(i, checkpoint, cpName)
+					if not isRunning or isHoppingServer then break end
+
+					if not verified then
+						statusLabel.Text = "🎄 Gagal klaim " .. cpName .. ", ulang..."
+						task.wait(0.2)
+						continue
+					end
+
+					task.wait(CONFIG.CheckpointWait)
+
+					if i == CONFIG.RestartCheckpoint and CONFIG.AutoRestartOnCP100 and isRunning and not isHoppingServer then
+						if not waitIfStaffPresent() then break end
+
+						isRestartingBaseCamp = true
+						statusLabel.Text = "🎁 CP 100: Tunggu GUI RunAgain..."
+
+						local guiAppeared = waitForRunAgainGui(CONFIG.RunAgainWaitTimeout)
+						if not isRunning or isHoppingServer then
+							isRestartingBaseCamp = false
+							break
+						end
+
+						if guiAppeared then
+							statusLabel.Text = "✨ GUI muncul -> Fire StartAgain..."
+						else
+							statusLabel.Text = "✨ Timeout GUI -> Fire StartAgain..."
+						end
+
+						local prevPos = hrp.Position
+						fireStartAgainRemote()
+						task.wait(0.25)
+						hideFinishOverlayGui()
+
+						local _, newHrp, newHum = waitForReturnToStart(prevPos, 6)
+						if newHrp and newHum then
+							newHum.PlatformStand = false
+							newHrp.Anchored = false
+							newHrp.AssemblyLinearVelocity = Vector3.zero
+							setCharacterNoclip(player.Character, false)
+						end
+
+						local readyNext = waitBaseCampCountdown(CONFIG.BaseCampWait)
+						if not readyNext then break end
+
+						hideFinishOverlayGui()
+						forceStartFromOne = true
+						completedCycle = true
+						break
+					end
+
+					i += 1
+				else
+					statusLabel.Text = "❄️ Langkau: " .. cpName .. " (Tiada)"
+					i += 1
+				end
+			end
+
+			if not isRunning or isHoppingServer then break end
+
+			if not completedCycle or not CONFIG.AutoLoopAfterRestart then
+				if hasActiveStaff() then
+					continue
+				end
+				stopTween()
+				toggleBtn.Text = "🎁 SELESAI (OFF)"
+				toggleBtn.BackgroundColor3 = XMAS_THEME.BtnOff
+				miniIconBtn.BackgroundColor3 = XMAS_THEME.BtnOff
+				statusLabel.Text = "🎄 Target: Tamat Checkpoint 100!"
+				break
+			end
+		end
+	end)
+end
+
+-- ==========================================
+-- EVENT BUTANG GUI, DETEKSI STAFF & AUTO-START
+-- ==========================================
+local function setRunningState(state)
+	if isHoppingServer then return end
+	if state then
+		if isRunning then return end
+		isRunning = true
+		if hasActiveStaff() then
+			refreshStaffState()
+		else
+			toggleBtn.Text = "🎄 STATUS: ON"
+			toggleBtn.BackgroundColor3 = XMAS_THEME.BtnOn
+			miniIconBtn.BackgroundColor3 = XMAS_THEME.BtnOn
+		end
+		startObbyTween()
+	else
+		isPausedForStaff = false
+		stopTween()
+		toggleBtn.Text = "STATUS: OFF"
+		toggleBtn.BackgroundColor3 = XMAS_THEME.BtnOff
+		miniIconBtn.BackgroundColor3 = XMAS_THEME.BtnOff
+		statusLabel.Text = "⛄ Target: Dihentikan"
+	end
+end
+
+minimizeBtn.MouseButton1Click:Connect(function()
+	setMinimizedState(true, true)
+end)
+
+miniIconBtn.MouseButton1Click:Connect(function()
+	setMinimizedState(false, true)
+end)
+
+toggleBtn.MouseButton1Click:Connect(function()
+	setRunningState(not isRunning)
+end)
+
+modeBtn.MouseButton1Click:Connect(function()
+	CONFIG.UseNearestStart = not CONFIG.UseNearestStart
+	modeBtn.Text = CONFIG.UseNearestStart and "🎅 Mula: Terdekat" or "🎅 Mula: Dari 001"
+	saveSettings()
+end)
+
+staffModeBtn.MouseButton1Click:Connect(function()
+	if CONFIG.StaffActionMode == "PAUSE" then
+		CONFIG.StaffActionMode = "HOP"
+	elseif CONFIG.StaffActionMode == "HOP" then
+		CONFIG.StaffActionMode = "OFF"
+	else
+		CONFIG.StaffActionMode = "PAUSE"
+	end
+	updateStaffModeButtonVisual()
+	saveSettings()
+	refreshStaffState()
+end)
+
+allServerBtn.MouseButton1Click:Connect(function()
+	launchAllServerBrowser()
+end)
+
+minusBtn.MouseButton1Click:Connect(function()
+	tweenSpeed = math.max(CONFIG.MinSpeed, tweenSpeed - CONFIG.SpeedStep)
+	speedLabel.Text = "❄️ Kelajuan: " .. tweenSpeed .. " studs/s"
+	saveSettings()
+end)
+
+plusBtn.MouseButton1Click:Connect(function()
+	tweenSpeed = math.min(CONFIG.MaxSpeed, tweenSpeed + CONFIG.SpeedStep)
+	speedLabel.Text = "❄️ Kelajuan: " .. tweenSpeed .. " studs/s"
+	saveSettings()
+end)
+
+player.CharacterAdded:Connect(function()
+	if isRunning and not isRestartingBaseCamp and not isPausedForStaff and not isHoppingServer then
+		stopTween()
+		toggleBtn.Text = "STATUS: OFF"
+		toggleBtn.BackgroundColor3 = XMAS_THEME.BtnOff
+		miniIconBtn.BackgroundColor3 = XMAS_THEME.BtnOff
+		statusLabel.Text = "⛄ Target: Watak di-reset"
+	end
+end)
+
+local function registerPlayerStaffCheck(targetPlr)
+	task.spawn(function()
+		local isStaff, info = evaluatePlayerStaffStatus(targetPlr)
+		if isStaff and targetPlr and targetPlr.Parent == Players then
+			activeStaffInServer[targetPlr] = info
+			refreshStaffState()
+		end
+	end)
+end
+
+Players.PlayerAdded:Connect(function(joinedPlayer)
+	registerPlayerStaffCheck(joinedPlayer)
+end)
+
+Players.PlayerRemoving:Connect(function(leavingPlayer)
+	if activeStaffInServer[leavingPlayer] then
+		activeStaffInServer[leavingPlayer] = nil
+		refreshStaffState()
+	end
+end)
+
+-- Terapkan setelan tersimpan ke tampilan GUI saat startup
+updateStaffModeButtonVisual()
+setMinimizedState(isMinimized, false)
+
+task.spawn(function()
+	cacheGroupStaffRanks()
+	for _, existingPlayer in ipairs(Players:GetPlayers()) do
+		registerPlayerStaffCheck(existingPlayer)
+	end
+end)
+
+-- Langsung aktifkan STATUS: ON saat skrip di-execute
+setRunningState(true)
