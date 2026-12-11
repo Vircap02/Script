@@ -19,6 +19,7 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TeleportService = game:GetService("TeleportService")
 local VirtualUser = game:GetService("VirtualUser")
+local VirtualInputManager = pcall(function() return game:GetService("VirtualInputManager") end) and game:GetService("VirtualInputManager") or nil
 
 local Player = Players.LocalPlayer
 local Character = Player.Character or Player.CharacterAdded:Wait()
@@ -828,6 +829,363 @@ local function touchPortalWithDelay(portalPathSegments, obbyName)
     end)
 end
 
+-- --- LOGIKA BERSIHKAN BOX (TidyRuntime.Boxes & TidyRuntime.StoredBoxes) ---
+local autoTidyEnabled = false
+local tidyLoopToken = 0
+local NEARBY_BOX_RADIUS = 30
+
+local KNOWN_BOX_COLORS = {
+    "red", "blue", "green", "yellow", "orange", "purple", "pink",
+    "white", "black", "brown", "cyan", "magenta", "lime", "gray", "grey"
+}
+
+local function extractBoxColorWord(text)
+    if type(text) ~= "string" then return nil end
+    local lower = string.lower(text)
+    for _, cname in ipairs(KNOWN_BOX_COLORS) do
+        if string.find(lower, cname, 1, true) then
+            return cname
+        end
+    end
+    local afterColon = string.match(lower, ":%s*([%a]+)%s*$")
+    if afterColon and afterColon ~= "" then
+        return afterColon
+    end
+    return nil
+end
+
+local function boxColorDistance(c1, c2)
+    if typeof(c1) ~= "Color3" or typeof(c2) ~= "Color3" then return math.huge end
+    local dr = c1.R - c2.R
+    local dg = c1.G - c2.G
+    local db = c1.B - c2.B
+    return math.sqrt(dr * dr + dg * dg + db * db)
+end
+
+local function guessBoxColorName(c)
+    if typeof(c) ~= "Color3" then return nil end
+    local presets = {
+        blue = Color3.fromRGB(0, 85, 255),
+        red = Color3.fromRGB(220, 40, 40),
+        green = Color3.fromRGB(30, 190, 80),
+        yellow = Color3.fromRGB(240, 220, 40),
+        orange = Color3.fromRGB(240, 130, 20),
+        purple = Color3.fromRGB(150, 50, 220),
+        pink = Color3.fromRGB(240, 90, 160),
+    }
+    local bestName, bestDist = nil, 0.45
+    for name, ref in pairs(presets) do
+        local d = boxColorDistance(c, ref)
+        if d < bestDist then
+            bestDist = d
+            bestName = name
+        end
+    end
+    return bestName
+end
+
+local function getMyBoxColorInfo()
+    local pGui = Player:FindFirstChild("PlayerGui")
+    local gameGui = pGui and pGui:FindFirstChild("ArchiveTidyGameGui")
+    if not gameGui then return nil, nil end
+
+    local myColorObj = gameGui:FindFirstChild("MyColor", true)
+    if not myColorObj then return nil, nil end
+
+    local word, c3 = nil, nil
+
+    if myColorObj:IsA("StringValue") then
+        word = extractBoxColorWord(myColorObj.Value)
+    elseif myColorObj:IsA("BrickColorValue") then
+        word = extractBoxColorWord(myColorObj.Value.Name)
+        c3 = myColorObj.Value.Color
+    elseif myColorObj:IsA("Color3Value") then
+        c3 = myColorObj.Value
+        word = guessBoxColorName(c3)
+    elseif myColorObj:IsA("TextLabel") or myColorObj:IsA("TextBox") or myColorObj:IsA("TextButton") then
+        word = extractBoxColorWord(myColorObj.Text)
+        if not word then
+            c3 = myColorObj.TextColor3
+            word = guessBoxColorName(c3)
+        end
+    end
+
+    if not word then
+        for _, d in ipairs(myColorObj:GetDescendants()) do
+            if d:IsA("TextLabel") or d:IsA("TextBox") then
+                word = extractBoxColorWord(d.Text)
+                if word then break end
+            elseif d:IsA("StringValue") then
+                word = extractBoxColorWord(d.Value)
+                if word then break end
+            elseif d:IsA("Color3Value") then
+                c3 = d.Value
+                word = guessBoxColorName(c3)
+                if word then break end
+            end
+        end
+    end
+
+    if not c3 and myColorObj:IsA("GuiObject") then
+        local bg = myColorObj.BackgroundColor3
+        if boxColorDistance(bg, Color3.fromRGB(255, 255, 255)) > 0.15 and boxColorDistance(bg, Color3.fromRGB(30, 30, 30)) > 0.15 then
+            c3 = bg
+            if not word then
+                word = guessBoxColorName(c3)
+            end
+        end
+    end
+
+    return word, c3
+end
+
+local function isCarryingTidyBox()
+    local pGui = Player:FindFirstChild("PlayerGui")
+    local gameGui = pGui and pGui:FindFirstChild("ArchiveTidyGameGui")
+    if gameGui then
+        for _, d in ipairs(gameGui:GetDescendants()) do
+            if d:IsA("TextLabel") or d:IsA("TextBox") then
+                local cur = string.match(string.lower(tostring(d.Text or "")), "carrying%s*(%d+)%s*/%s*(%d+)")
+                if cur and tonumber(cur) and tonumber(cur) > 0 then
+                    return true
+                end
+            end
+        end
+    end
+
+    local char = Player.Character
+    if char then
+        for _, item in ipairs(char:GetChildren()) do
+            if item:IsA("Tool") or string.find(string.lower(item.Name), "box", 1, true) then
+                return true
+            end
+        end
+        if char:GetAttribute("Carrying") or char:GetAttribute("Holding") or char:GetAttribute("HasBox") then
+            return true
+        end
+    end
+    return false
+end
+
+local function matchesBoxTarget(obj, targetWord, targetColor3)
+    if not obj then return false end
+
+    if targetWord then
+        if string.find(string.lower(obj.Name), targetWord, 1, true) then
+            return true
+        end
+        for _, d in ipairs(obj:GetDescendants()) do
+            if string.find(string.lower(d.Name), targetWord, 1, true) then
+                return true
+            end
+            if d:IsA("StringValue") and string.find(string.lower(d.Value), targetWord, 1, true) then
+                return true
+            end
+            if (d:IsA("TextLabel") or d:IsA("TextBox")) and string.find(string.lower(d.Text), targetWord, 1, true) then
+                return true
+            end
+        end
+    end
+
+    for _, attr in ipairs({ "Color", "BoxColor", "MyColor", "TargetColor", "TeamColor" }) do
+        local v = obj:GetAttribute(attr)
+        if type(v) == "string" and targetWord and string.find(string.lower(v), targetWord, 1, true) then
+            return true
+        elseif typeof(v) == "Color3" and targetColor3 and boxColorDistance(v, targetColor3) < 0.28 then
+            return true
+        elseif typeof(v) == "BrickColor" and targetWord and string.find(string.lower(v.Name), targetWord, 1, true) then
+            return true
+        end
+    end
+
+    for _, d in ipairs(obj:GetDescendants()) do
+        if d:IsA("Color3Value") and targetColor3 and boxColorDistance(d.Value, targetColor3) < 0.28 then
+            return true
+        elseif d:IsA("BrickColorValue") and targetWord and string.find(string.lower(d.Value.Name), targetWord, 1, true) then
+            return true
+        end
+    end
+
+    if targetColor3 then
+        if obj:IsA("BasePart") and boxColorDistance(obj.Color, targetColor3) < 0.28 then
+            return true
+        end
+        for _, d in ipairs(obj:GetDescendants()) do
+            if d:IsA("BasePart") and boxColorDistance(d.Color, targetColor3) < 0.28 then
+                return true
+            elseif d:IsA("Highlight") and boxColorDistance(d.FillColor, targetColor3) < 0.28 then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+local function findMatchingBoxChild(folder, targetWord, targetColor3)
+    if not folder then return nil end
+    for _, child in ipairs(folder:GetChildren()) do
+        if matchesBoxTarget(child, targetWord, targetColor3) then
+            return child
+        end
+    end
+    return nil
+end
+
+local function getBoxPromptWorldCFrame(prompt)
+    if not prompt then return nil end
+    local p = prompt.Parent
+    if p and p:IsA("BasePart") then
+        return p.CFrame + Vector3.new(0, 3, 0)
+    elseif p and p:IsA("Attachment") then
+        return CFrame.new(p.WorldPosition) + Vector3.new(0, 3, 0)
+    elseif p and p:IsA("Model") then
+        return getTargetCFrame(p)
+    end
+    return nil
+end
+
+local function triggerBoxPrompt(prompt)
+    if not prompt or not prompt:IsA("ProximityPrompt") then return end
+
+    pcall(function()
+        prompt.Enabled = true
+        prompt.RequiresLineOfSight = false
+        prompt.MaxActivationDistance = math.max(prompt.MaxActivationDistance, 150)
+    end)
+
+    if typeof(fireproximityprompt) == "function" then
+        pcall(function()
+            fireproximityprompt(prompt)
+        end)
+    end
+
+    if VirtualInputManager then
+        local key = prompt.KeyCode
+        if not key or key == Enum.KeyCode.Unknown then
+            key = Enum.KeyCode.E
+        end
+        pcall(function()
+            VirtualInputManager:SendKeyEvent(true, key, false, game)
+            task.wait(math.clamp(prompt.HoldDuration, 0.05, 0.35))
+            VirtualInputManager:SendKeyEvent(false, key, false, game)
+        end)
+    end
+
+    pcall(function()
+        if prompt.InputHoldBegin then
+            prompt:InputHoldBegin()
+            task.wait(0.05)
+            prompt:InputHoldEnd()
+        end
+    end)
+end
+
+local function fireNearbyBoxPrompts(radius, scopeRoot)
+    local _, hrp = getCharacterAndRoot()
+    if not hrp then return end
+
+    local origin = hrp.Position
+    local searchRoot = scopeRoot or workspace
+    for _, desc in ipairs(searchRoot:GetDescendants()) do
+        if not autoTidyEnabled then break end
+        if desc:IsA("ProximityPrompt") and desc.Enabled then
+            local pCF = getBoxPromptWorldCFrame(desc)
+            local dist = pCF and (pCF.Position - origin).Magnitude or 0
+            if dist <= radius then
+                triggerBoxPrompt(desc)
+            end
+        end
+    end
+end
+
+local function teleportToStoredBox(storedBoxesFolder, targetWord, targetColor3)
+    if not storedBoxesFolder then return end
+
+    local targetStored = findMatchingBoxChild(storedBoxesFolder, targetWord, targetColor3)
+        or storedBoxesFolder:FindFirstChildWhichIsA("BasePart", true)
+        or storedBoxesFolder:FindFirstChildWhichIsA("Model", true)
+        or storedBoxesFolder:GetChildren()[1]
+
+    if not targetStored then return end
+
+    local storePrompt = targetStored:FindFirstChildWhichIsA("ProximityPrompt", true) or storedBoxesFolder:FindFirstChildWhichIsA("ProximityPrompt", true)
+    local storedCF = getBoxPromptWorldCFrame(storePrompt) or getTargetCFrame(targetStored)
+    if not storedCF then return end
+
+    for _ = 1, 3 do
+        if not autoTidyEnabled then break end
+        teleportToCFrame(storedCF)
+        task.wait(0.12)
+        if storePrompt then
+            triggerBoxPrompt(storePrompt)
+        end
+        fireNearbyBoxPrompts(NEARBY_BOX_RADIUS, storedBoxesFolder)
+        fireNearbyBoxPrompts(NEARBY_BOX_RADIUS, workspace)
+        if not isCarryingTidyBox() then
+            break
+        end
+        task.wait(0.12)
+    end
+end
+
+local function runTidyBoxCycle()
+    local runtimeFolder = workspace:FindFirstChild("TidyRuntime")
+    if not runtimeFolder then return end
+
+    local boxesFolder = runtimeFolder:FindFirstChild("Boxes")
+    local storedBoxesFolder = runtimeFolder:FindFirstChild("StoredBoxes")
+    if not boxesFolder or not storedBoxesFolder then return end
+
+    local targetWord, targetColor3 = getMyBoxColorInfo()
+    if not targetWord and not targetColor3 then return end
+
+    if isCarryingTidyBox() then
+        teleportToStoredBox(storedBoxesFolder, targetWord, targetColor3)
+        return
+    end
+
+    local chosenBox = findMatchingBoxChild(boxesFolder, targetWord, targetColor3)
+    if not chosenBox then return end
+
+    local boxPrompt = chosenBox:FindFirstChildWhichIsA("ProximityPrompt", true)
+    local boxCF = getBoxPromptWorldCFrame(boxPrompt) or getTargetCFrame(chosenBox)
+    if not boxCF then return end
+
+    teleportToCFrame(boxCF)
+    task.wait(0.15)
+    if boxPrompt then
+        triggerBoxPrompt(boxPrompt)
+    end
+    fireNearbyBoxPrompts(12, boxesFolder)
+    task.wait(0.15)
+
+    if not autoTidyEnabled then return end
+
+    teleportToStoredBox(storedBoxesFolder, targetWord, targetColor3)
+end
+
+local function setAutoTidyEnabled(enabled)
+    autoTidyEnabled = enabled
+    tidyLoopToken += 1
+    local myToken = tidyLoopToken
+    if not enabled then return end
+
+    task.spawn(function()
+        while autoTidyEnabled and tidyLoopToken == myToken do
+            pcall(runTidyBoxCycle)
+            task.wait(0.25)
+        end
+    end)
+
+    task.spawn(function()
+        while autoTidyEnabled and tidyLoopToken == myToken do
+            pcall(fireNearbyBoxPrompts, NEARBY_BOX_RADIUS, workspace)
+            task.wait(0.2)
+        end
+    end)
+end
+
 -- --- 1. TAB: INFINITE COINS ---
 local CoinTab = Window:CreateTab("Infinite Coins", 4483362458)
 
@@ -1175,6 +1533,18 @@ PrinterTab:CreateButton({
     Name = "Auto Sequence Printer (ScriptBase)",
     Callback = function()
         runPrinterSequence("ScriptBase", "ClearPanelBase")
+    end,
+})
+
+-- --- 7. TAB: BERSIHKAN BOX ---
+local CleanBoxTab = Window:CreateTab("Bersihkan Box", 4483362458)
+
+CleanBoxTab:CreateToggle({
+    Name = "Auto Tidy (Boxes & StoredBoxes)",
+    CurrentValue = false,
+    Flag = "AutoTidyBoxesToggle",
+    Callback = function(v)
+        setAutoTidyEnabled(v)
     end,
 })
 
