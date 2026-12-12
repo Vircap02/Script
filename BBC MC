@@ -165,14 +165,17 @@ local function LoadMainScript()
     local A_RUN = false
     local A_LOOP = false
     local replayVisibleSince = nil
+    local isRejoining = false
 
-    -- Info timer run aktif & status pause reset untuk GUI
+    -- Waktu tunggu setelah menginjak start untuk memastikan item collect muncul
+    local START_TRIGGER_TIMEOUT = 5
+
+    -- Info timer run aktif untuk ditampilkan di GUI
     local activeRunRemaining = nil
     local isPausedForReset = false
 
-    -- [[ PENGATURAN CEK SISA RESET VS DURASI 1X RUN ]] --
-    -- Durasi 1x run (timer 105-110s + buffer transisi/portal) = 115 detik
-    local RUN_WINDOW_SECONDS = 115
+    -- [[ PENGATURAN ANTI-RESET TIAP JAM (FINISH DULU -> REPLAY -> PAUSE SAMPAI RESET) ]] --
+    local PRE_RESET_SECONDS = 30
     local POST_RESET_SECONDS = 8
     local lastRolloverTick = 0
 
@@ -344,7 +347,34 @@ local function LoadMainScript()
         end)
     end
 
-    -- [[ HELPER CEK SISA WAKTU RESET VS DURASI 1X RUN ]] --
+    -- [[ HELPER AUTO REJOIN SAAT START GAGAL / ITEM COLLECT TIDAK MUNCUL ]] --
+    local function TriggerAutoRejoin(reason)
+        if isRejoining then return end
+        isRejoining = true
+        A_RUN = false
+        activeRunRemaining = nil
+
+        ShowNotify("Auto Rejoin", reason or "Start tidak ter-trigger, rejoin...")
+
+        task.spawn(function()
+            for _ = 1, 5 do
+                local ok = pcall(function()
+                    TPS:TeleportToPlaceInstance(game.PlaceId, game.JobId, LP)
+                end)
+                if ok then
+                    task.wait(2.5)
+                else
+                    pcall(function()
+                        TPS:Teleport(game.PlaceId, LP)
+                    end)
+                end
+                task.wait(1.5)
+            end
+            isRejoining = false
+        end)
+    end
+
+    -- [[ HELPER CEK WAKTU RESET TIAP JAM (UTC + ROLLOVER) ]] --
     local function GetSecondsToNextHour()
         local nowUnix = DateTime.now().UnixTimestamp
         local nextHourUnix = ((math.floor(nowUnix / 3600)) + 1) * 3600
@@ -358,58 +388,52 @@ local function LoadMainScript()
         return string.format("%02d:%02d", mins, secs)
     end
 
-    -- Mengembalikan:
-    -- "COOLDOWN" -> baru saja rollover/reset, tunggu sebentar sampai stabil
-    -- "SHORT_WINDOW" -> sisa timer reset < 1x run (RUN_WINDOW_SECONDS), pause dulu
-    -- "ENOUGH_TIME" -> sisa timer reset >= 1x run, aman untuk lanjut
-    local function EvaluateResetWindow(customWindowSeconds)
-        local windowSec = customWindowSeconds or RUN_WINDOW_SECONDS
+    local function GetResetState()
         local secsToNext = GetSecondsToNextHour()
         local secsSinceRollover = (lastRolloverTick > 0) and (tick() - lastRolloverTick) or math.huge
 
         if secsSinceRollover < POST_RESET_SECONDS then
-            return "COOLDOWN", secsToNext
-        elseif secsToNext < windowSec then
-            return "SHORT_WINDOW", secsToNext
+            return "RESET_COOLDOWN", secsToNext
+        elseif secsToNext <= PRE_RESET_SECONDS then
+            return "RESET_IMMINENT", secsToNext
         else
-            return "ENOUGH_TIME", secsToNext
+            return "SAFE", secsToNext
         end
     end
 
-    local function HasEnoughTimeForOneRun(customWindowSeconds)
-        return EvaluateResetWindow(customWindowSeconds) == "ENOUGH_TIME"
+    local function ShouldHoldNewRun()
+        return GetResetState() ~= "SAFE"
     end
 
-    -- Menahan sebelum jalan jika sisa reset < 1x run (atau sedang cooldown rollover)
-    local function PauseIfInsufficientResetTime(stopFlagCheck, customWindowSeconds)
-        local windowSec = customWindowSeconds or RUN_WINDOW_SECONDS
-        local status, secsToNext = EvaluateResetWindow(windowSec)
-
-        if status == "ENOUGH_TIME" then
-            isPausedForReset = false
-            return true
-        end
-
-        isPausedForReset = true
+    local function WaitUntilResetCompleted(stopFlagCheck)
+        local sawRolloverOrHourChange = false
+        local hourAtStart = math.floor(DateTime.now().UnixTimestamp / 3600)
         local lastNotif = 0
 
+        isPausedForReset = true
         while true do
             if stopFlagCheck and not stopFlagCheck() then
                 isPausedForReset = false
                 return false
             end
 
-            status, secsToNext = EvaluateResetWindow(windowSec)
-            if status == "ENOUGH_TIME" then
-                break
+            local currentHour = math.floor(DateTime.now().UnixTimestamp / 3600)
+            local rolloverRecent = (lastRolloverTick > 0) and ((tick() - lastRolloverTick) < POST_RESET_SECONDS)
+
+            if currentHour > hourAtStart or (lastRolloverTick > 0 and (tick() - lastRolloverTick) >= POST_RESET_SECONDS) then
+                sawRolloverOrHourChange = true
             end
 
-            if (tick() - lastNotif) >= 12 then
-                if status == "COOLDOWN" then
-                    ShowNotify("Reset Guard", "Cooldown rollover obby, pause sebentar...")
-                else
-                    ShowNotify("Reset Guard", "Sisa reset " .. secsToNext .. "s < 1x run (" .. windowSec .. "s), pause...")
+            local state, secsToNext = GetResetState()
+
+            if not rolloverRecent and (currentHour > hourAtStart or secsToNext > PRE_RESET_SECONDS) then
+                if sawRolloverOrHourChange or state == "SAFE" then
+                    break
                 end
+            end
+
+            if (tick() - lastNotif) >= 10 then
+                ShowNotify("Reset Guard", "Paused! Menunggu obby reset (" .. FormatMMSS(secsToNext) .. ")...")
                 lastNotif = tick()
             end
 
@@ -417,7 +441,7 @@ local function LoadMainScript()
         end
 
         isPausedForReset = false
-        ShowNotify("Reset Guard", "Timer reset cukup untuk 1x run, lanjutkan!")
+        ShowNotify("Reset Guard", "Obby sudah reset, lanjutkan!")
         return true
     end
 
@@ -516,7 +540,7 @@ local function LoadMainScript()
     ResetCountdownLabel.Position = UDim2.new(0, 6, 0, 2)
     ResetCountdownLabel.BackgroundTransparency = 1
     ResetCountdownLabel.Font = Enum.Font.GothamBold
-    ResetCountdownLabel.Text = "⏱️ Reset: --:-- (--s) | 1x:" .. RUN_WINDOW_SECONDS .. "s"
+    ResetCountdownLabel.Text = "⏱️ UTC Reset: --:-- (--s)"
     ResetCountdownLabel.TextColor3 = Color3.fromRGB(255, 235, 165)
     ResetCountdownLabel.TextSize = 10
     ResetCountdownLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -528,7 +552,7 @@ local function LoadMainScript()
     GuardStatusLabel.Position = UDim2.new(0, 6, 0, 18)
     GuardStatusLabel.BackgroundTransparency = 1
     GuardStatusLabel.Font = Enum.Font.GothamBold
-    GuardStatusLabel.Text = "🛡️ Cek: CUKUP (>= " .. RUN_WINDOW_SECONDS .. "s)"
+    GuardStatusLabel.Text = "🛡️ Guard: SAFE"
     GuardStatusLabel.TextColor3 = Color3.fromRGB(95, 235, 130)
     GuardStatusLabel.TextSize = 10
     GuardStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -549,19 +573,19 @@ local function LoadMainScript()
 
     task.spawn(function()
         while CustomUI and CustomUI.Parent do
-            local status, secsToNext = EvaluateResetWindow(RUN_WINDOW_SECONDS)
-            ResetCountdownLabel.Text = string.format("⏱️ Reset: %s (%ds) | 1x:%ds", FormatMMSS(secsToNext), secsToNext, RUN_WINDOW_SECONDS)
+            local state, secsToNext = GetResetState()
+            ResetCountdownLabel.Text = string.format("⏱️ UTC Reset: %s (%ds)", FormatMMSS(secsToNext), secsToNext)
 
-            if status == "COOLDOWN" then
-                GuardStatusLabel.Text = "🛡️ Cek: PAUSE (Cooldown Reset)"
+            if isPausedForReset or state == "RESET_COOLDOWN" then
+                GuardStatusLabel.Text = "🛡️ Guard: PAUSED (Wait Reset)"
                 GuardStatusLabel.TextColor3 = Color3.fromRGB(255, 95, 105)
                 TimerPanelStroke.Color = Color3.fromRGB(255, 95, 105)
-            elseif status == "SHORT_WINDOW" then
-                GuardStatusLabel.Text = string.format("🛡️ Cek: PAUSE (%ds < %ds)", secsToNext, RUN_WINDOW_SECONDS)
+            elseif state == "RESET_IMMINENT" then
+                GuardStatusLabel.Text = "🛡️ Guard: FINISH FIRST (<30s)"
                 GuardStatusLabel.TextColor3 = Color3.fromRGB(255, 195, 75)
                 TimerPanelStroke.Color = Color3.fromRGB(255, 195, 75)
             else
-                GuardStatusLabel.Text = string.format("🛡️ Cek: LANJUT (%ds >= %ds)", secsToNext, RUN_WINDOW_SECONDS)
+                GuardStatusLabel.Text = "🛡️ Guard: SAFE"
                 GuardStatusLabel.TextColor3 = Color3.fromRGB(95, 235, 130)
                 TimerPanelStroke.Color = Color3.fromRGB(255, 200, 90)
             end
@@ -569,8 +593,11 @@ local function LoadMainScript()
             if A_RUN and activeRunRemaining ~= nil then
                 RunTimerLabel.Text = string.format("🏃 Run Timer: %ds tersisa", math.max(0, math.floor(activeRunRemaining)))
                 RunTimerLabel.TextColor3 = Color3.fromRGB(130, 225, 255)
-            elseif isPausedForReset or status ~= "ENOUGH_TIME" then
-                RunTimerLabel.Text = "🏃 Run Timer: PAUSED (< 1x Run)"
+            elseif isPausedForReset then
+                RunTimerLabel.Text = "🏃 Run Timer: PAUSED (Post-Replay)"
+                RunTimerLabel.TextColor3 = Color3.fromRGB(255, 150, 150)
+            elseif state == "RESET_IMMINENT" then
+                RunTimerLabel.Text = "🏃 Run Timer: HOLD NEW RUN"
                 RunTimerLabel.TextColor3 = Color3.fromRGB(255, 210, 120)
             else
                 RunTimerLabel.Text = "🏃 Run Timer: IDLE"
@@ -759,51 +786,43 @@ local function LoadMainScript()
     LP.CharacterAdded:Connect(SecureChar)
 
     local function cR()
-        local s, e = pcall(function()
-            local pU = PG:FindFirstChild("PlayerUi")
-            local pO = pU and pU:FindFirstChild("Popups")
-            local oR = pO and pO:FindFirstChild("ObbyResults")
-            local rB = oR and oR:FindFirstChild("ReplayButton")
-            
-            local isVisible = rB and rB.Visible and rB.AbsoluteSize.X > 0
-            if not isVisible then
-                replayVisibleSince = nil
-                return false
-            end
+    local clickedSuccess = false
+    local ok = pcall(function()
+        local pU = PG:FindFirstChild("PlayerUi")
+        local pO = pU and pU:FindFirstChild("Popups")
+        local oR = pO and pO:FindFirstChild("ObbyResults")
+        local rB = oR and oR:FindFirstChild("ReplayButton")
 
-            if not replayVisibleSince then
-                replayVisibleSince = tick()
-                ShowNotify("Auto Replay", "Replay muncul, tunggu 2 detik...")
-                return false
-            end
-
-            if (tick() - replayVisibleSince) < 2 then
-                return false
-            end
-
-            task.wait(2)
-            rB = PG:FindFirstChild("PlayerUi")
-                and PG.PlayerUi:FindFirstChild("Popups")
-                and PG.PlayerUi.Popups:FindFirstChild("ObbyResults")
-                and PG.PlayerUi.Popups.ObbyResults:FindFirstChild("ReplayButton")
-
-            if rB and rB.Visible and rB.AbsoluteSize.X > 0 then
-                local ins = GS:GetGuiInset()
-                local pX = rB.AbsolutePosition.X + (rB.AbsoluteSize.X / 2)
-                local pY = rB.AbsolutePosition.Y + (rB.AbsoluteSize.Y / 2) + ins.Y
-                
-                VIM:SendMouseButtonEvent(pX, pY, 0, true, game, 0)
-                task.wait(0.05) 
-                VIM:SendMouseButtonEvent(pX, pY, 0, false, game, 0)
-                replayVisibleSince = nil
-                return true
-            end
-
+        local isVisible = rB and rB.Visible and rB.AbsoluteSize.X > 0
+        if not isVisible then
             replayVisibleSince = nil
-            return false
-        end)
-        return s and e
-    end
+            return
+        end
+
+        if not replayVisibleSince then
+            replayVisibleSince = tick()
+            ShowNotify("Auto Replay", "Replay muncul, tunggu 2 detik...")
+            return
+        end
+
+        if (tick() - replayVisibleSince) < 2 then
+            return
+        end
+
+        local ins = GS:GetGuiInset()
+        local pX = rB.AbsolutePosition.X + (rB.AbsoluteSize.X / 2)
+        local pY = rB.AbsolutePosition.Y + (rB.AbsoluteSize.Y / 2) + ins.Y
+
+        VIM:SendMouseButtonEvent(pX, pY, 0, true, game, 0)
+        task.wait(0.05)
+        VIM:SendMouseButtonEvent(pX, pY, 0, false, game, 0)
+
+        replayVisibleSince = nil
+        clickedSuccess = true
+    end)
+
+    return ok and clickedSuccess
+end
 
     local function tP_Finish()
         local p = GetPortalObj()
@@ -882,15 +901,9 @@ local function LoadMainScript()
     end
 
     local function start_run()
-        local current_timer = math.random(105, 110)
-        local neededWindow = current_timer + 5
-        RUN_WINDOW_SECONDS = neededWindow
+        if isRejoining then return end
 
-        -- Periksa sebelum jalan: jika sisa reset < 1x run, pause dulu; jika melebihi/cukup, lanjutkan
-        if not PauseIfInsufficientResetTime(function() return true end, neededWindow) then
-            return
-        end
-
+        local current_timer = math.random(120, 130)
         S_COLLECT = math.random(2, 5)
         activeRunRemaining = current_timer
         
@@ -908,7 +921,34 @@ local function LoadMainScript()
         if startCF and root then
             root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
             root.CFrame = startCF + Vector3.new(0, 3, 0)
-            task.wait(1.5)
+            task.wait(0.35)
+
+            -- Nudge ringan pada pijakan start agar Touched / trigger start pasti terbaca
+            if root.Parent then
+                root.CFrame = startCF + Vector3.new(0, 1.5, 0)
+                task.wait(0.25)
+                root.CFrame = startCF + Vector3.new(0, 3, 0)
+            end
+
+            -- Cek apakah item collect muncul setelah menginjak start
+            local waitStartTick = tick()
+            local itemsAppeared = (getRI() > 0)
+
+            while A_RUN and not itemsAppeared and (tick() - waitStartTick) < START_TRIGGER_TIMEOUT do
+                if getRI() > 0 then
+                    itemsAppeared = true
+                    break
+                end
+                task.wait(0.4)
+            end
+
+            if not itemsAppeared then
+                TriggerAutoRejoin("Start tidak ke-trigger / item collect tidak muncul")
+                return
+            end
+        else
+            TriggerAutoRejoin("Start object/character tidak ditemukan")
+            return
         end
 
         local totalCPs = #CheckpointNames
@@ -973,7 +1013,7 @@ local function LoadMainScript()
                     if saveKey then V_CP[saveKey] = true end
                 end
                 
-                task.wait(M_DELAY + (math.random() * 0.30)) 
+                task.wait(M_DELAY + (math.random() * 0.50)) 
             else
                 local sisaTarget = current_timer - (tick() - s_tick)
                 if sisaTarget > 0 then
@@ -987,6 +1027,9 @@ local function LoadMainScript()
             task.wait(0.05)
         end
 
+        if not A_RUN and isRejoining then return end
+
+        -- Selalu usahakan finish ke portal setelah timer selesai
         activeRunRemaining = 0
         ShowNotify("Portal Finish", "Timer selesai, menuju portal finish...")
         tP_Finish()
@@ -1037,19 +1080,23 @@ local function LoadMainScript()
         if A_LOOP then
             ShowNotify("Loop Status", "Auto Replay Diaktifkan!")
             task.spawn(function()
-                while A_LOOP do
-                    -- Cek sebelum mulai run: jika sisa reset < 1x run, pause dulu
-                    if not PauseIfInsufficientResetTime(function() return A_LOOP end, RUN_WINDOW_SECONDS) then
-                        break
+                while A_LOOP and not isRejoining do
+                    if ShouldHoldNewRun() then
+                        if not WaitUntilResetCompleted(function() return A_LOOP and not isRejoining end) then
+                            break
+                        end
                     end
 
-                    if A_LOOP and not A_RUN then
+                    if A_LOOP and not isRejoining and not A_RUN then
                         pcall(start_run)
 
-                        -- Tunggu ReplayButton muncul dan klik replay
+                        if not A_LOOP or isRejoining then
+                            break
+                        end
+
                         ShowNotify("Auto Replay", "Menunggu Replay Button muncul...")
                         local clicked = false
-                        while A_LOOP and not clicked do
+                        while A_LOOP and not isRejoining and not clicked do
                             if cR() then
                                 clicked = true
                                 ShowNotify("Auto Replay", "Replay Button diklik!")
@@ -1058,10 +1105,9 @@ local function LoadMainScript()
                             task.wait(0.5)
                         end
 
-                        -- Setelah replay diklik, cek lagi sebelum memulai ronde berikutnya
-                        if A_LOOP and not HasEnoughTimeForOneRun(RUN_WINDOW_SECONDS) then
-                            ShowNotify("Reset Guard", "Sisa reset < 1x run, pause dulu...")
-                            if not PauseIfInsufficientResetTime(function() return A_LOOP end, RUN_WINDOW_SECONDS) then
+                        if A_LOOP and not isRejoining and ShouldHoldNewRun() then
+                            ShowNotify("Reset Guard", "Replay ditekan, pause sampai obby reset...")
+                            if not WaitUntilResetCompleted(function() return A_LOOP and not isRejoining end) then
                                 break
                             end
                         end
@@ -1077,7 +1123,7 @@ local function LoadMainScript()
     end)
 
     CreateButton("🎅 SINGLE RUN", function() 
-        if not A_RUN then 
+        if not A_RUN and not isRejoining then 
             ShowNotify("Run", "Memulai Single Run...")
             task.spawn(function()
                 pcall(start_run)
