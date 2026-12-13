@@ -35,6 +35,10 @@ local CONFIG = {
 	AutoLoopAfterRestart = true,
 	UseNearestStart = true,
 
+	-- Limit Diamond Harian
+	DailyDiamondLimit = 1000000,
+	AutoStopOnDailyLimit = true,
+
 	-- Mode aksi saat admin/dev komunitas 773107710 terdeteksi: "HOP" | "PAUSE" | "OFF"
 	StaffActionMode = "PAUSE",
 	TargetGroupId = 773107710,
@@ -63,6 +67,7 @@ local XMAS_THEME = {
 	FrameTop = Color3.fromRGB(36, 14, 18),
 	FrameBottom = Color3.fromRGB(14, 34, 24),
 	PanelBg = Color3.fromRGB(24, 16, 18),
+	DetailBg = Color3.fromRGB(18, 22, 20),
 	StrokeGold = Color3.fromRGB(255, 206, 92),
 	StrokeSoft = Color3.fromRGB(165, 62, 72),
 	TextSnow = Color3.fromRGB(255, 250, 245),
@@ -87,9 +92,48 @@ local currentTween = nil
 local activeConnections = {}
 local staffRankNumbers = {}
 local activeStaffInServer = {}
+local completedLoops = 0
+local activeCheckpointIndex = 0
+
+-- State pelacakan limit harian
+local dailyEarned = 0
+local lastKnownCoins = nil
+local trackedDayKey = os.date("%Y-%m-%d")
 
 local obbyCourse = workspace:WaitForChild("ObbyCourse")
 local checkpointsFolder = obbyCourse:WaitForChild("Checkpoints")
+
+local function formatNumberWithCommas(num)
+	local n = math.max(0, math.floor(tonumber(num) or 0))
+	local formatted = tostring(n)
+	while true do
+		local k
+		formatted, k = string.gsub(formatted, "^(-?%d+)(%d%d%d)", "%1,%2")
+		if k == 0 then
+			break
+		end
+	end
+	return formatted
+end
+
+local function formatShortNumber(num)
+	local n = math.max(0, math.floor(tonumber(num) or 0))
+	if n >= 1000000 then
+		return string.format("%.2fM", n / 1000000)
+	elseif n >= 1000 then
+		return string.format("%.1fK", n / 1000)
+	end
+	return tostring(n)
+end
+
+local function getRawPlayerCoins()
+	local leaderstats = player:FindFirstChild("leaderstats")
+	local coinsVal = leaderstats and leaderstats:FindFirstChild("Coins")
+	if coinsVal and (coinsVal:IsA("IntValue") or coinsVal:IsA("NumberValue")) then
+		return math.max(0, math.floor(coinsVal.Value))
+	end
+	return nil
+end
 
 local function canUseFileSystem()
 	return typeof(writefile) == "function" and typeof(readfile) == "function"
@@ -117,7 +161,10 @@ local function saveSettings()
 		StaffActionMode = CONFIG.StaffActionMode,
 		TweenSpeed = tweenSpeed,
 		UseNearestStart = CONFIG.UseNearestStart,
-		IsMinimized = isMinimized
+		IsMinimized = isMinimized,
+		AutoStopOnDailyLimit = CONFIG.AutoStopOnDailyLimit,
+		DailyDayKey = trackedDayKey,
+		DailyEarned = dailyEarned
 	}
 
 	local cache = getSessionCache()
@@ -126,6 +173,9 @@ local function saveSettings()
 		cache.TweenSpeed = payload.TweenSpeed
 		cache.UseNearestStart = payload.UseNearestStart
 		cache.IsMinimized = payload.IsMinimized
+		cache.AutoStopOnDailyLimit = payload.AutoStopOnDailyLimit
+		cache.DailyDayKey = payload.DailyDayKey
+		cache.DailyEarned = payload.DailyEarned
 	end
 
 	if canUseFileSystem() then
@@ -171,6 +221,12 @@ local function loadSettings()
 		if type(loaded.IsMinimized) == "boolean" then
 			isMinimized = loaded.IsMinimized
 		end
+		if type(loaded.AutoStopOnDailyLimit) == "boolean" then
+			CONFIG.AutoStopOnDailyLimit = loaded.AutoStopOnDailyLimit
+		end
+		if loaded.DailyDayKey == trackedDayKey and type(loaded.DailyEarned) == "number" then
+			dailyEarned = math.max(0, math.floor(loaded.DailyEarned))
+		end
 	end
 end
 
@@ -189,6 +245,16 @@ local function hasActiveStaff()
 		end
 	end
 	return false, nil
+end
+
+local function countActiveStaff()
+	local total = 0
+	for targetPlr in pairs(activeStaffInServer) do
+		if targetPlr and targetPlr.Parent == Players then
+			total += 1
+		end
+	end
+	return total
 end
 
 local function isStaffRoleName(roleName)
@@ -473,7 +539,7 @@ local function triggerTouchOnCheckpoint(character, checkpointObj)
 end
 
 -- ==========================================
--- MEMBINA GUI MERRY CHRISTMAS + TOGGLE STAFF + ALL SERVER + MINIMIZE
+-- MEMBINA GUI MERRY CHRISTMAS + LIMIT HARIAN 1JT
 -- ==========================================
 local function createButton(parent, text, size, pos, bgColor, textSize, strokeColor)
 	local btn = Instance.new("TextButton")
@@ -517,12 +583,12 @@ screenGui.Name = "ObbyTweenGUI"
 screenGui.ResetOnSpawn = false
 screenGui.Parent = playerGui
 
-local fullSize = UDim2.new(0, 260, 0, 264)
+local fullSize = UDim2.new(0, 272, 0, 342)
 local miniSize = UDim2.new(0, 50, 0, 50)
 
 local frame = Instance.new("Frame")
 frame.Size = fullSize
-frame.Position = UDim2.new(0.5, -130, 0.15, 0)
+frame.Position = UDim2.new(0.5, -136, 0.14, 0)
 frame.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 frame.BorderSizePixel = 0
 frame.Active = true
@@ -598,31 +664,123 @@ local miniIconBtn = createButton(
 )
 miniIconBtn.Visible = false
 
+-- Panel Detail Info + Progress Bar Limit 1.000.000
+local detailCard = Instance.new("Frame")
+detailCard.Size = UDim2.new(0.88, 0, 0, 58)
+detailCard.Position = UDim2.new(0.06, 0, 0, 38)
+detailCard.BackgroundColor3 = XMAS_THEME.DetailBg
+detailCard.BorderSizePixel = 0
+detailCard.Parent = frame
+
+local detailCorner = Instance.new("UICorner")
+detailCorner.CornerRadius = UDim.new(0, 7)
+detailCorner.Parent = detailCard
+
+local detailStroke = Instance.new("UIStroke")
+detailStroke.Color = XMAS_THEME.StrokeSoft
+detailStroke.Thickness = 1
+detailStroke.Transparency = 0.35
+detailStroke.Parent = detailCard
+
+local detailTopLabel = Instance.new("TextLabel")
+detailTopLabel.Size = UDim2.new(1, -10, 0, 15)
+detailTopLabel.Position = UDim2.new(0, 5, 0, 2)
+detailTopLabel.BackgroundTransparency = 1
+detailTopLabel.Text = "💎 Total: 0  |  📍 CP: 0/100  |  🔁 0"
+detailTopLabel.TextColor3 = XMAS_THEME.TextGold
+detailTopLabel.Font = Enum.Font.GothamBold
+detailTopLabel.TextSize = 10
+detailTopLabel.TextXAlignment = Enum.TextXAlignment.Left
+detailTopLabel.Parent = detailCard
+
+local detailLimitLabel = Instance.new("TextLabel")
+detailLimitLabel.Size = UDim2.new(1, -10, 0, 15)
+detailLimitLabel.Position = UDim2.new(0, 5, 0, 17)
+detailLimitLabel.BackgroundTransparency = 1
+detailLimitLabel.Text = "📊 Limit Hari Ini: 0 / 1,000,000 (0%)"
+detailLimitLabel.TextColor3 = XMAS_THEME.TextSnow
+detailLimitLabel.Font = Enum.Font.GothamBold
+detailLimitLabel.TextSize = 10
+detailLimitLabel.TextXAlignment = Enum.TextXAlignment.Left
+detailLimitLabel.Parent = detailCard
+
+local limitBarBg = Instance.new("Frame")
+limitBarBg.Size = UDim2.new(1, -10, 0, 5)
+limitBarBg.Position = UDim2.new(0, 5, 0, 34)
+limitBarBg.BackgroundColor3 = Color3.fromRGB(45, 38, 42)
+limitBarBg.BorderSizePixel = 0
+limitBarBg.Parent = detailCard
+
+local limitBarBgCorner = Instance.new("UICorner")
+limitBarBgCorner.CornerRadius = UDim.new(1, 0)
+limitBarBgCorner.Parent = limitBarBg
+
+local limitBarFill = Instance.new("Frame")
+limitBarFill.Size = UDim2.new(0, 0, 1, 0)
+limitBarFill.BackgroundColor3 = XMAS_THEME.BtnOn
+limitBarFill.BorderSizePixel = 0
+limitBarFill.Parent = limitBarBg
+
+local limitBarFillCorner = Instance.new("UICorner")
+limitBarFillCorner.CornerRadius = UDim.new(1, 0)
+limitBarFillCorner.Parent = limitBarFill
+
+local detailBottomLabel = Instance.new("TextLabel")
+detailBottomLabel.Size = UDim2.new(1, -10, 0, 15)
+detailBottomLabel.Position = UDim2.new(0, 5, 0, 41)
+detailBottomLabel.BackgroundTransparency = 1
+detailBottomLabel.Text = "🛡 Staff: Aman (0)  |  👥 Server: 0"
+detailBottomLabel.TextColor3 = XMAS_THEME.TextFrost
+detailBottomLabel.Font = Enum.Font.GothamMedium
+detailBottomLabel.TextSize = 10
+detailBottomLabel.TextXAlignment = Enum.TextXAlignment.Left
+detailBottomLabel.Parent = detailCard
+
 local statusLabel = Instance.new("TextLabel")
-statusLabel.Size = UDim2.new(1, -16, 0, 20)
-statusLabel.Position = UDim2.new(0, 8, 0, 38)
+statusLabel.Size = UDim2.new(1, -16, 0, 18)
+statusLabel.Position = UDim2.new(0, 8, 0, 99)
 statusLabel.BackgroundTransparency = 1
 statusLabel.Text = "✨ Target: Menunggu..."
 statusLabel.TextColor3 = XMAS_THEME.TextFrost
 statusLabel.Font = Enum.Font.GothamMedium
-statusLabel.TextSize = 12
+statusLabel.TextSize = 11
 statusLabel.Parent = frame
 
 local toggleBtn = createButton(
 	frame,
 	"STATUS: OFF",
-	UDim2.new(0.88, 0, 0, 32),
-	UDim2.new(0.06, 0, 0, 61),
+	UDim2.new(0.88, 0, 0, 29),
+	UDim2.new(0.06, 0, 0, 119),
 	XMAS_THEME.BtnOff,
 	13,
 	XMAS_THEME.StrokeGold
 )
 
+local limitBtn = createButton(
+	frame,
+	CONFIG.AutoStopOnDailyLimit and "💎 Limit 1Jt: AUTO STOP (ON)" or "💎 Limit 1Jt: PANTAU SAJA (OFF)",
+	UDim2.new(0.68, 0, 0, 23),
+	UDim2.new(0.06, 0, 0, 153),
+	CONFIG.AutoStopOnDailyLimit and XMAS_THEME.BtnOn or XMAS_THEME.BtnNeutral,
+	10,
+	XMAS_THEME.StrokeGold
+)
+
+local resetLimitBtn = createButton(
+	frame,
+	"Reset",
+	UDim2.new(0.18, 0, 0, 23),
+	UDim2.new(0.76, 0, 0, 153),
+	XMAS_THEME.BtnHolly,
+	10,
+	XMAS_THEME.StrokeSoft
+)
+
 local modeBtn = createButton(
 	frame,
 	CONFIG.UseNearestStart and "🎅 Mula: Terdekat" or "🎅 Mula: Dari 001",
-	UDim2.new(0.88, 0, 0, 24),
-	UDim2.new(0.06, 0, 0, 99),
+	UDim2.new(0.88, 0, 0, 23),
+	UDim2.new(0.06, 0, 0, 180),
 	XMAS_THEME.BtnPine,
 	11,
 	XMAS_THEME.StrokeSoft
@@ -631,8 +789,8 @@ local modeBtn = createButton(
 local staffModeBtn = createButton(
 	frame,
 	"🔔 Staff: PAUSE DI TEMPAT",
-	UDim2.new(0.88, 0, 0, 24),
-	UDim2.new(0.06, 0, 0, 128),
+	UDim2.new(0.88, 0, 0, 23),
+	UDim2.new(0.06, 0, 0, 207),
 	XMAS_THEME.BtnWarn,
 	11,
 	XMAS_THEME.StrokeGold
@@ -641,16 +799,16 @@ local staffModeBtn = createButton(
 local allServerBtn = createButton(
 	frame,
 	"🎁 All Server Browser",
-	UDim2.new(0.88, 0, 0, 24),
-	UDim2.new(0.06, 0, 0, 157),
+	UDim2.new(0.88, 0, 0, 23),
+	UDim2.new(0.06, 0, 0, 234),
 	XMAS_THEME.BtnHolly,
 	11,
 	XMAS_THEME.StrokeGold
 )
 
 local speedLabel = Instance.new("TextLabel")
-speedLabel.Size = UDim2.new(1, -16, 0, 20)
-speedLabel.Position = UDim2.new(0, 8, 0, 185)
+speedLabel.Size = UDim2.new(1, -16, 0, 18)
+speedLabel.Position = UDim2.new(0, 8, 0, 261)
 speedLabel.BackgroundTransparency = 1
 speedLabel.Text = "❄️ Kelajuan: " .. tweenSpeed .. " studs/s"
 speedLabel.TextColor3 = XMAS_THEME.TextSnow
@@ -662,7 +820,7 @@ local minusBtn = createButton(
 	frame,
 	"- Perlahan",
 	UDim2.new(0.42, 0, 0, 28),
-	UDim2.new(0.06, 0, 0, 210),
+	UDim2.new(0.06, 0, 0, 283),
 	XMAS_THEME.BtnNeutral,
 	12,
 	XMAS_THEME.StrokeSoft
@@ -672,18 +830,76 @@ local plusBtn = createButton(
 	frame,
 	"+ Laju",
 	UDim2.new(0.42, 0, 0, 28),
-	UDim2.new(0.52, 0, 0, 210),
+	UDim2.new(0.52, 0, 0, 283),
 	XMAS_THEME.BtnGoldAccent,
 	12,
 	XMAS_THEME.StrokeGold
 )
 
+local function checkDailyReset()
+	local currentDayKey = os.date("%Y-%m-%d")
+	if currentDayKey ~= trackedDayKey then
+		trackedDayKey = currentDayKey
+		dailyEarned = 0
+		saveSettings()
+	end
+end
+
+local function refreshGuiDetails()
+	checkDailyReset()
+
+	local currentCoins = getRawPlayerCoins() or 0
+	local stageVal = getCurrentPlayerStage()
+	local displayCp = stageVal or activeCheckpointIndex or 0
+
+	detailTopLabel.Text = string.format(
+		"💎 Total: %s  |  📍 CP: %d/%d  |  🔁 %d",
+		formatNumberWithCommas(currentCoins),
+		displayCp,
+		CONFIG.MaxCheckpoint,
+		completedLoops
+	)
+
+	local ratio = math.clamp(dailyEarned / CONFIG.DailyDiamondLimit, 0, 1)
+	local pct = math.floor(ratio * 100)
+	detailLimitLabel.Text = string.format(
+		"📊 Harian: %s / 1,000,000 (%d%%)",
+		formatNumberWithCommas(dailyEarned),
+		pct
+	)
+	limitBarFill.Size = UDim2.new(ratio, 0, 1, 0)
+	if ratio >= 1 then
+		limitBarFill.BackgroundColor3 = XMAS_THEME.BtnOff
+	elseif ratio >= 0.8 then
+		limitBarFill.BackgroundColor3 = XMAS_THEME.BtnWarn
+	else
+		limitBarFill.BackgroundColor3 = XMAS_THEME.BtnOn
+	end
+
+	local staffCount = countActiveStaff()
+	local serverCount = #Players:GetPlayers()
+	local staffStatusText = staffCount > 0 and ("⚠ Ada (" .. staffCount .. ")") or "Aman (0)"
+	detailBottomLabel.Text = string.format(
+		"🛡 Staff: %s  |  👥 Server: %d",
+		staffStatusText,
+		serverCount
+	)
+end
+
 local fullElements = {
 	title,
 	garlandBar,
 	minimizeBtn,
+	detailCard,
+	detailTopLabel,
+	detailLimitLabel,
+	limitBarBg,
+	limitBarFill,
+	detailBottomLabel,
 	statusLabel,
 	toggleBtn,
+	limitBtn,
+	resetLimitBtn,
 	modeBtn,
 	staffModeBtn,
 	allServerBtn,
@@ -721,6 +937,7 @@ local function setMinimizedState(minimized, shouldSave)
 		for _, el in ipairs(fullElements) do
 			el.Visible = true
 		end
+		refreshGuiDetails()
 	end
 	if shouldSave ~= false then
 		saveSettings()
@@ -810,6 +1027,7 @@ end
 
 local function handleStaffDetected(staffInfo)
 	if not staffInfo or isHoppingServer then return false end
+	refreshGuiDetails()
 	if CONFIG.StaffActionMode == "HOP" then
 		performServerHop(staffInfo)
 		return true
@@ -831,6 +1049,7 @@ end
 
 local function refreshStaffState()
 	if isHoppingServer then return end
+	refreshGuiDetails()
 
 	if CONFIG.StaffActionMode == "OFF" then
 		if isPausedForStaff then
@@ -902,9 +1121,13 @@ local function ensureCheckpointClaimed(index, checkpointObj, cpName)
 
 	local initialClaimed, currentVal = isCheckpointClaimed(index)
 	if initialClaimed == true then
+		activeCheckpointIndex = math.max(activeCheckpointIndex, index)
+		refreshGuiDetails()
 		return true
 	elseif initialClaimed == nil then
 		triggerTouchOnCheckpoint(character, checkpointObj)
+		activeCheckpointIndex = index
+		refreshGuiDetails()
 		return true
 	end
 
@@ -933,6 +1156,8 @@ local function ensureCheckpointClaimed(index, checkpointObj, cpName)
 			local claimed, latestStage = isCheckpointClaimed(index)
 			currentVal = latestStage
 			if claimed == true then
+				activeCheckpointIndex = latestStage or index
+				refreshGuiDetails()
 				statusLabel.Text = string.format("🎄 Terverifikasi: %s (CP %d)", cpName, latestStage)
 				return true
 			end
@@ -940,7 +1165,13 @@ local function ensureCheckpointClaimed(index, checkpointObj, cpName)
 		end
 	end
 
-	return isCheckpointClaimed(index) == true
+	local finalClaimed, finalStage = isCheckpointClaimed(index)
+	if finalClaimed == true then
+		activeCheckpointIndex = finalStage or index
+		refreshGuiDetails()
+		return true
+	end
+	return false
 end
 
 local function findNearestCheckpointIndex(hrp)
@@ -1227,6 +1458,9 @@ local function startObbyTween()
 				local targetCF = getTargetCFrame(i, checkpoint, hrp)
 
 				if targetCF then
+					activeCheckpointIndex = i
+					refreshGuiDetails()
+
 					local isNormalCP = CONFIG.NormalTweenCheckpoints[i] == true
 					statusLabel.Text = isNormalCP and ("❄️ Normal -> " .. cpName) or ("🛷 Arc -> Drop: " .. cpName)
 
@@ -1249,6 +1483,9 @@ local function startObbyTween()
 
 					if i == CONFIG.RestartCheckpoint and CONFIG.AutoRestartOnCP100 and isRunning and not isHoppingServer then
 						if not waitIfStaffPresent() then break end
+
+						completedLoops += 1
+						refreshGuiDetails()
 
 						isRestartingBaseCamp = true
 						statusLabel.Text = "🎁 CP 100: Tunggu GUI RunAgain..."
@@ -1318,6 +1555,10 @@ local function setRunningState(state)
 	if isHoppingServer then return end
 	if state then
 		if isRunning then return end
+		if CONFIG.AutoStopOnDailyLimit and dailyEarned >= CONFIG.DailyDiamondLimit then
+			statusLabel.Text = "💎 Limit 1Jt tercapai! Tekan Reset."
+			return
+		end
 		isRunning = true
 		if hasActiveStaff() then
 			refreshStaffState()
@@ -1335,6 +1576,7 @@ local function setRunningState(state)
 		miniIconBtn.BackgroundColor3 = XMAS_THEME.BtnOff
 		statusLabel.Text = "⛄ Target: Dihentikan"
 	end
+	refreshGuiDetails()
 end
 
 minimizeBtn.MouseButton1Click:Connect(function()
@@ -1347,6 +1589,21 @@ end)
 
 toggleBtn.MouseButton1Click:Connect(function()
 	setRunningState(not isRunning)
+end)
+
+limitBtn.MouseButton1Click:Connect(function()
+	CONFIG.AutoStopOnDailyLimit = not CONFIG.AutoStopOnDailyLimit
+	limitBtn.Text = CONFIG.AutoStopOnDailyLimit and "💎 Limit 1Jt: AUTO STOP (ON)" or "💎 Limit 1Jt: PANTAU SAJA (OFF)"
+	limitBtn.BackgroundColor3 = CONFIG.AutoStopOnDailyLimit and XMAS_THEME.BtnOn or XMAS_THEME.BtnNeutral
+	saveSettings()
+end)
+
+resetLimitBtn.MouseButton1Click:Connect(function()
+	dailyEarned = 0
+	trackedDayKey = os.date("%Y-%m-%d")
+	saveSettings()
+	refreshGuiDetails()
+	statusLabel.Text = "🔄 Counter limit harian di-reset!"
 end)
 
 modeBtn.MouseButton1Click:Connect(function()
@@ -1385,6 +1642,7 @@ plusBtn.MouseButton1Click:Connect(function()
 end)
 
 player.CharacterAdded:Connect(function()
+	refreshGuiDetails()
 	if isRunning and not isRestartingBaseCamp and not isPausedForStaff and not isHoppingServer then
 		stopTween()
 		toggleBtn.Text = "STATUS: OFF"
@@ -1394,7 +1652,37 @@ player.CharacterAdded:Connect(function()
 	end
 end)
 
+local function hookCoinsWatcher()
+	task.spawn(function()
+		local leaderstats = player:WaitForChild("leaderstats", 15)
+		local coinsVal = leaderstats and leaderstats:WaitForChild("Coins", 15)
+		if coinsVal and (coinsVal:IsA("IntValue") or coinsVal:IsA("NumberValue")) then
+			lastKnownCoins = math.max(0, math.floor(coinsVal.Value))
+			coinsVal:GetPropertyChangedSignal("Value"):Connect(function()
+				checkDailyReset()
+				local newVal = math.max(0, math.floor(coinsVal.Value))
+				if lastKnownCoins and newVal > lastKnownCoins then
+					local gained = newVal - lastKnownCoins
+					dailyEarned += gained
+					saveSettings()
+				end
+				lastKnownCoins = newVal
+				refreshGuiDetails()
+
+				if isRunning and CONFIG.AutoStopOnDailyLimit and dailyEarned >= CONFIG.DailyDiamondLimit then
+					setRunningState(false)
+					statusLabel.Text = "🎉 Limit 1,000,000 tercapai! Auto-Stop."
+				end
+			end)
+			refreshGuiDetails()
+		end
+	end)
+end
+
+hookCoinsWatcher()
+
 local function registerPlayerStaffCheck(targetPlr)
+	refreshGuiDetails()
 	task.spawn(function()
 		local isStaff, info = evaluatePlayerStaffStatus(targetPlr)
 		if isStaff and targetPlr and targetPlr.Parent == Players then
@@ -1411,20 +1699,26 @@ end)
 Players.PlayerRemoving:Connect(function(leavingPlayer)
 	if activeStaffInServer[leavingPlayer] then
 		activeStaffInServer[leavingPlayer] = nil
-		refreshStaffState()
 	end
+	refreshStaffState()
 end)
 
 -- Terapkan setelan tersimpan ke tampilan GUI saat startup
 updateStaffModeButtonVisual()
 setMinimizedState(isMinimized, false)
+refreshGuiDetails()
 
 task.spawn(function()
 	cacheGroupStaffRanks()
 	for _, existingPlayer in ipairs(Players:GetPlayers()) do
 		registerPlayerStaffCheck(existingPlayer)
 	end
+	refreshGuiDetails()
 end)
 
--- Langsung aktifkan STATUS: ON saat skrip di-execute
-setRunningState(true)
+-- Langsung aktifkan STATUS: ON saat skrip di-execute (jika belum tembus limit)
+if not (CONFIG.AutoStopOnDailyLimit and dailyEarned >= CONFIG.DailyDiamondLimit) then
+	setRunningState(true)
+else
+	statusLabel.Text = "🎉 Limit 1,000,000 hari ini sudah penuh!"
+end
