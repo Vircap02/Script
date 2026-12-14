@@ -2,16 +2,6 @@
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ProximityPromptService = game:GetService("ProximityPromptService")
-local UserInputService = game:GetService("UserInputService")
-local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
-
-local getCoreGui = (typeof(cloneref) == "function") and function(s) return cloneref(s) end or function(s) return s end
-local CoreGui = getCoreGui(game:GetService("CoreGui"))
-
-if CoreGui:FindFirstChild("AceSniperUI") then
-    CoreGui.AceSniperUI:Destroy()
-end
 
 -- [[ VARIABEL GLOBAL ]]
 local LocalPlayer = Players.LocalPlayer
@@ -21,670 +11,171 @@ local autoClickEnabled = false
 local autoPromptEnabled = false
 local currentWalkSpeed = 16
 
--- [[ WARNA TEMA CUSTOM GUI ]]
-local COL_BG = Color3.fromRGB(15, 12, 22)
-local COL_CARD = Color3.fromRGB(24, 19, 35)
-local COL_ACCENT = Color3.fromRGB(255, 140, 0)
-local COL_OFF = Color3.fromRGB(48, 38, 62)
-local MIN_NORMAL = Color3.fromRGB(45, 25, 15)
-local MIN_HOVER = Color3.fromRGB(70, 35, 18)
-local CLOSE_NORMAL = Color3.fromRGB(45, 15, 15)
-local CLOSE_HOVER = Color3.fromRGB(80, 20, 20)
+-- [[ LOAD LIBRARY UI ]]
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/Vircap02/Library/refs/heads/main/library.lua"))()
 
-local STROKE_CS = ColorSequence.new({
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(40, 15, 60)),
-    ColorSequenceKeypoint.new(0.25, Color3.fromRGB(220, 100, 0)),
-    ColorSequenceKeypoint.new(0.4, Color3.fromRGB(255, 140, 0)),
-    ColorSequenceKeypoint.new(0.6, Color3.fromRGB(255, 140, 0)),
-    ColorSequenceKeypoint.new(0.75, Color3.fromRGB(220, 100, 0)),
-    ColorSequenceKeypoint.new(1, Color3.fromRGB(40, 15, 60)),
+local Window = Library.new({
+	judul = "FIRE ALL REMOTE",
+	subjudul = "Made By Virgo"
 })
 
-local allGrads = {}
+local AutomationsTab = Window:Tab("Automations")
+local KarakterTab = Window:Tab("Karakter & Tools")
 
-local function animStroke(parent, thick)
-    local s = Instance.new("UIStroke")
-    s.Thickness = thick or 1
-    s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-    s.Color = Color3.new(1, 1, 1)
-    s.Parent = parent
-
-    local g = Instance.new("UIGradient")
-    g.Color = STROKE_CS
-    g.Rotation = 45
-    g.Parent = s
-
-    table.insert(allGrads, g)
-    return s
-end
-
--- [[ SCREEN GUI & PANEL UTAMA ]]
-local gui = Instance.new("ScreenGui")
-gui.Name = "AceSniperUI"
-gui.ResetOnSpawn = false
-gui.Parent = CoreGui
-
-local FULL_W, HEADER_H, BODY_H = 290, 42, 325
-local FULL_H = HEADER_H + BODY_H
-local MINI_W, MINI_H = 42, 42
-
-local main = Instance.new("Frame")
-main.Size = UDim2.new(0, FULL_W, 0, FULL_H)
-main.Position = UDim2.new(0.5, -FULL_W // 2, 0.3, -FULL_H // 2)
-main.BackgroundColor3 = COL_BG
-main.BackgroundTransparency = 0.15
-main.BorderSizePixel = 0
-main.ClipsDescendants = true
-main.Active = true
-main.Parent = gui
-
-Instance.new("UICorner", main).CornerRadius = UDim.new(0, 10)
-animStroke(main, 1.5)
-
--- Header
-local header = Instance.new("Frame")
-header.Size = UDim2.new(1, 0, 0, HEADER_H)
-header.BackgroundTransparency = 1
-header.Active = true
-header.Parent = main
-
-local logoImg = Instance.new("ImageLabel")
-logoImg.Size = UDim2.new(0, 24, 0, 24)
-logoImg.Position = UDim2.new(0, 10, 0, 9)
-logoImg.BackgroundTransparency = 1
-logoImg.Image = "rbxassetid://134667732794034"
-logoImg.Parent = header
-
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -96, 0, 16)
-title.Position = UDim2.new(0, 40, 0, 8)
-title.BackgroundTransparency = 1
-title.Text = "FIRE ALL REMOTE"
-title.Font = Enum.Font.GothamBlack
-title.TextSize = 11.5
-title.TextColor3 = Color3.fromRGB(255, 140, 0)
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.Parent = header
-
-local tGrad = Instance.new("UIGradient")
-tGrad.Color = ColorSequence.new({
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 170, 50)),
-    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
-    ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 170, 50)),
-})
-tGrad.Parent = title
-
-local desc = Instance.new("TextLabel")
-desc.Size = UDim2.new(1, -96, 0, 10)
-desc.Position = UDim2.new(0, 40, 0, 22)
-desc.BackgroundTransparency = 1
-desc.Text = "Made By Virgoboy"
-desc.Font = Enum.Font.GothamMedium
-desc.TextSize = 8.5
-desc.TextColor3 = Color3.fromRGB(180, 130, 220)
-desc.TextXAlignment = Enum.TextXAlignment.Left
-desc.Parent = header
-
--- Tombol Close (X)
-local closeBtn = Instance.new("TextButton")
-closeBtn.Size = UDim2.new(0, 22, 0, 22)
-closeBtn.Position = UDim2.new(1, -30, 0, 10)
-closeBtn.BackgroundColor3 = CLOSE_NORMAL
-closeBtn.Text = "X"
-closeBtn.TextColor3 = Color3.fromRGB(255, 120, 120)
-closeBtn.Font = Enum.Font.GothamBlack
-closeBtn.TextSize = 11
-closeBtn.BorderSizePixel = 0
-closeBtn.AutoButtonColor = false
-closeBtn.Parent = header
-Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 5)
-animStroke(closeBtn, 1)
-
-local closeScale = Instance.new("UIScale")
-closeScale.Scale = 1
-closeScale.Parent = closeBtn
-
--- Tombol Minimize (-)
-local minimized = false
-local minBtn = Instance.new("TextButton")
-minBtn.Size = UDim2.new(0, 22, 0, 22)
-minBtn.Position = UDim2.new(1, -56, 0, 10)
-minBtn.BackgroundColor3 = MIN_NORMAL
-minBtn.Text = "-"
-minBtn.TextColor3 = Color3.fromRGB(255, 200, 100)
-minBtn.Font = Enum.Font.GothamBlack
-minBtn.TextSize = 13
-minBtn.BorderSizePixel = 0
-minBtn.AutoButtonColor = false
-minBtn.Parent = header
-Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 5)
-animStroke(minBtn, 1)
-
-local minScale = Instance.new("UIScale")
-minScale.Scale = 1
-minScale.Parent = minBtn
-
--- Garis pemisah header & konten
-local divider = Instance.new("Frame")
-divider.Size = UDim2.new(1, -20, 0, 1)
-divider.Position = UDim2.new(0, 10, 0, HEADER_H)
-divider.BackgroundColor3 = Color3.fromRGB(255, 140, 0)
-divider.BackgroundTransparency = 0.65
-divider.BorderSizePixel = 0
-divider.Parent = main
-
--- Container Scroll untuk Fitur
-local content = Instance.new("ScrollingFrame")
-content.Size = UDim2.new(1, -12, 1, -(HEADER_H + 8))
-content.Position = UDim2.new(0, 6, 0, HEADER_H + 4)
-content.BackgroundTransparency = 1
-content.BorderSizePixel = 0
-content.ScrollBarThickness = 3
-content.ScrollBarImageColor3 = Color3.fromRGB(255, 140, 0)
-content.CanvasSize = UDim2.new(0, 0, 0, 0)
-content.AutomaticCanvasSize = Enum.AutomaticSize.Y
-content.Parent = main
-
-local layout = Instance.new("UIListLayout")
-layout.Padding = UDim.new(0, 6)
-layout.SortOrder = Enum.SortOrder.LayoutOrder
-layout.Parent = content
-
-local pad = Instance.new("UIPadding")
-pad.PaddingTop = UDim.new(0, 2)
-pad.PaddingBottom = UDim.new(0, 6)
-pad.PaddingLeft = UDim.new(0, 4)
-pad.PaddingRight = UDim.new(0, 6)
-pad.Parent = content
-
--- Pop-up ikon kecil saat minimize
-local floatingIcon = Instance.new("ImageButton")
-floatingIcon.Size = UDim2.new(0, MINI_W, 0, MINI_H)
-floatingIcon.Position = main.Position
-floatingIcon.BackgroundColor3 = COL_BG
-floatingIcon.BackgroundTransparency = 0.15
-floatingIcon.Image = "rbxassetid://134667732794034"
-floatingIcon.Visible = false
-floatingIcon.AutoButtonColor = false
-floatingIcon.BorderSizePixel = 0
-floatingIcon.Parent = gui
-
-Instance.new("UICorner", floatingIcon).CornerRadius = UDim.new(0, 10)
-animStroke(floatingIcon, 1.5)
-
--- [[ HELPER KOMPONEN UI ]]
-local orderCounter = 0
-local function nextOrder()
-    orderCounter += 1
-    return orderCounter
-end
-
-local function addSection(text)
-    local lbl = Instance.new("TextLabel")
-    lbl.LayoutOrder = nextOrder()
-    lbl.Size = UDim2.new(1, 0, 0, 18)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = text
-    lbl.Font = Enum.Font.GothamBold
-    lbl.TextSize = 10
-    lbl.TextColor3 = Color3.fromRGB(205, 150, 240)
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.Parent = content
-end
-
-local function addToggle(labelText, defaultState, callback)
-    local state = defaultState or false
-
-    local row = Instance.new("Frame")
-    row.LayoutOrder = nextOrder()
-    row.Size = UDim2.new(1, 0, 0, 30)
-    row.BackgroundColor3 = COL_CARD
-    row.BackgroundTransparency = 0.2
-    row.BorderSizePixel = 0
-    row.Parent = content
-    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 7)
-
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -54, 1, 0)
-    lbl.Position = UDim2.new(0, 10, 0, 0)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = labelText
-    lbl.Font = Enum.Font.GothamMedium
-    lbl.TextSize = 10.5
-    lbl.TextColor3 = Color3.fromRGB(240, 235, 250)
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.Parent = row
-
-    local pill = Instance.new("TextButton")
-    pill.Size = UDim2.new(0, 36, 0, 18)
-    pill.Position = UDim2.new(1, -44, 0.5, -9)
-    pill.BackgroundColor3 = state and COL_ACCENT or COL_OFF
-    pill.Text = ""
-    pill.AutoButtonColor = false
-    pill.BorderSizePixel = 0
-    pill.Parent = row
-    Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
-
-    local knob = Instance.new("Frame")
-    knob.Size = UDim2.new(0, 14, 0, 14)
-    knob.Position = state and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7)
-    knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-    knob.BorderSizePixel = 0
-    knob.Parent = pill
-    Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
-
-    local function setState(newVal)
-        state = newVal
-        TweenService:Create(pill, TweenInfo.new(0.15), {
-            BackgroundColor3 = state and COL_ACCENT or COL_OFF
-        }):Play()
-        TweenService:Create(knob, TweenInfo.new(0.15, Enum.EasingStyle.Quad), {
-            Position = state and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7)
-        }):Play()
-        if callback then
-            callback(state)
-        end
-    end
-
-    pill.MouseButton1Click:Connect(function()
-        setState(not state)
-    end)
-end
-
-local function addSlider(labelText, minVal, maxVal, defaultVal, callback)
-    local val = math.clamp(defaultVal or minVal, minVal, maxVal)
-
-    local card = Instance.new("Frame")
-    card.LayoutOrder = nextOrder()
-    card.Size = UDim2.new(1, 0, 0, 42)
-    card.BackgroundColor3 = COL_CARD
-    card.BackgroundTransparency = 0.2
-    card.BorderSizePixel = 0
-    card.Parent = content
-    Instance.new("UICorner", card).CornerRadius = UDim.new(0, 7)
-
-    local topLbl = Instance.new("TextLabel")
-    topLbl.Size = UDim2.new(1, -20, 0, 16)
-    topLbl.Position = UDim2.new(0, 10, 0, 4)
-    topLbl.BackgroundTransparency = 1
-    topLbl.Text = labelText .. ": " .. tostring(val)
-    topLbl.Font = Enum.Font.GothamMedium
-    topLbl.TextSize = 10.5
-    topLbl.TextColor3 = Color3.fromRGB(240, 235, 250)
-    topLbl.TextXAlignment = Enum.TextXAlignment.Left
-    topLbl.Parent = card
-
-    local track = Instance.new("Frame")
-    track.Size = UDim2.new(1, -20, 0, 6)
-    track.Position = UDim2.new(0, 10, 0, 26)
-    track.BackgroundColor3 = COL_OFF
-    track.BorderSizePixel = 0
-    track.Parent = card
-    Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
-
-    local initAlpha = (maxVal == minVal) and 0 or ((val - minVal) / (maxVal - minVal))
-    local fill = Instance.new("Frame")
-    fill.Size = UDim2.new(initAlpha, 0, 1, 0)
-    fill.BackgroundColor3 = COL_ACCENT
-    fill.BorderSizePixel = 0
-    fill.Parent = track
-    Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
-
-    local sliding = false
-    local function updateFromInput(inputX)
-        local absPos = track.AbsolutePosition.X
-        local absSize = math.max(track.AbsoluteSize.X, 1)
-        local alpha = math.clamp((inputX - absPos) / absSize, 0, 1)
-        local rounded = math.floor(minVal + (maxVal - minVal) * alpha + 0.5)
-        val = rounded
-        local finalAlpha = (maxVal == minVal) and 0 or ((val - minVal) / (maxVal - minVal))
-        fill.Size = UDim2.new(finalAlpha, 0, 1, 0)
-        topLbl.Text = labelText .. ": " .. tostring(val)
-        if callback then
-            callback(val)
-        end
-    end
-
-    track.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            sliding = true
-            updateFromInput(input.Position.X)
-        end
-    end)
-
-    UserInputService.InputChanged:Connect(function(input)
-        if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            updateFromInput(input.Position.X)
-        end
-    end)
-
-    UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            sliding = false
-        end
-    end)
-end
-
-local function addButton(labelText, callback)
-    local btn = Instance.new("TextButton")
-    btn.LayoutOrder = nextOrder()
-    btn.Size = UDim2.new(1, 0, 0, 30)
-    btn.BackgroundColor3 = MIN_NORMAL
-    btn.Text = labelText
-    btn.Font = Enum.Font.GothamBold
-    btn.TextSize = 10.5
-    btn.TextColor3 = Color3.fromRGB(255, 210, 130)
-    btn.AutoButtonColor = false
-    btn.BorderSizePixel = 0
-    btn.Parent = content
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
-    animStroke(btn, 1)
-
-    btn.MouseEnter:Connect(function()
-        TweenService:Create(btn, TweenInfo.new(0.12), {BackgroundColor3 = MIN_HOVER}):Play()
-    end)
-    btn.MouseLeave:Connect(function()
-        TweenService:Create(btn, TweenInfo.new(0.12), {BackgroundColor3 = MIN_NORMAL}):Play()
-    end)
-    btn.MouseButton1Click:Connect(function()
-        TweenService:Create(btn, TweenInfo.new(0.06), {BackgroundColor3 = COL_ACCENT}):Play()
-        task.delay(0.08, function()
-            if btn and btn.Parent then
-                TweenService:Create(btn, TweenInfo.new(0.14), {BackgroundColor3 = MIN_NORMAL}):Play()
-            end
-        end)
-        if callback then
-            callback()
-        end
-    end)
-end
-
--- [[ DAFTAR FITUR ]]
-addSection("─── Fitur Utama (Automations) ───")
-
--- 1. Toggle Infinite ProximityPrompt Range
-addToggle("Infinite Prompt Range", false, function(bool)
-    if bool then
-        ProximityPromptService.MaxPromptsVisible = math.huge
-        for _, v in ipairs(Workspace:GetDescendants()) do
-            if v:IsA("ProximityPrompt") then
-                v.MaxActivationDistance = math.huge
-            end
-        end
-    else
-        ProximityPromptService.MaxPromptsVisible = 16
-        for _, v in ipairs(Workspace:GetDescendants()) do
-            if v:IsA("ProximityPrompt") then
-                v.MaxActivationDistance = 10
-            end
-        end
-    end
+-- [[ FITUR AUTOMATIONS ]]
+-- 1. Saklar Infinite ProximityPrompt Range
+AutomationsTab:Saklar("Infinite Prompt Range", function(bool)
+	if bool then
+		ProximityPromptService.MaxPromptsVisible = math.huge
+		for _, v in ipairs(Workspace:GetDescendants()) do
+			if v:IsA("ProximityPrompt") then
+				v.MaxActivationDistance = math.huge
+			end
+		end
+		Window:Notif("Infinite Prompt Range aktif")
+	else
+		ProximityPromptService.MaxPromptsVisible = 16
+		for _, v in ipairs(Workspace:GetDescendants()) do
+			if v:IsA("ProximityPrompt") then
+				v.MaxActivationDistance = 10
+			end
+		end
+		Window:Notif("Infinite Prompt Range nonaktif")
+	end
 end)
 
--- 2. Toggle Instant ProximityPrompt
-addToggle("Instant ProximityPrompt", false, function(bool)
-    if bool then
-        if promptSignal then
-            promptSignal:Disconnect()
-            promptSignal = nil
-        end
-        promptSignal = ProximityPromptService.PromptButtonHoldBegan:Connect(function(prompt)
-            pcall(function()
-                if fireproximityprompt then
-                    fireproximityprompt(prompt)
-                end
-            end)
-        end)
-    else
-        if promptSignal then
-            promptSignal:Disconnect()
-            promptSignal = nil
-        end
-    end
+-- 2. Saklar Instant ProximityPrompt
+AutomationsTab:Saklar("Instant ProximityPrompt", function(bool)
+	if bool then
+		if promptSignal then
+			promptSignal:Disconnect()
+			promptSignal = nil
+		end
+		promptSignal = ProximityPromptService.PromptButtonHoldBegan:Connect(function(prompt)
+			pcall(function()
+				if fireproximityprompt then
+					fireproximityprompt(prompt)
+				end
+			end)
+		end)
+		Window:Notif("Instant ProximityPrompt aktif")
+	else
+		if promptSignal then
+			promptSignal:Disconnect()
+			promptSignal = nil
+		end
+		Window:Notif("Instant ProximityPrompt nonaktif")
+	end
 end)
 
--- 3. Toggle Loop Fire All TouchInterests
-addToggle("Loop TouchInterests", false, function(bool)
-    autoTouchEnabled = bool
-    if autoTouchEnabled then
-        task.spawn(function()
-            while autoTouchEnabled do
-                for _, v in ipairs(Workspace:GetDescendants()) do
-                    if not autoTouchEnabled then break end
-                    if v:IsA("TouchTransmitter") and firetouchinterest then
-                        local part = v.Parent
-                        local localRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-                        if part and localRoot then
-                            pcall(function()
-                                firetouchinterest(localRoot, part, 0)
-                                task.wait()
-                                firetouchinterest(localRoot, part, 1)
-                            end)
-                        end
-                    end
-                end
-                task.wait(0.5)
-            end
-        end)
-    end
+-- 3. Saklar Loop Fire All TouchInterests
+AutomationsTab:Saklar("Loop TouchInterests", function(bool)
+	autoTouchEnabled = bool
+	if autoTouchEnabled then
+		task.spawn(function()
+			while autoTouchEnabled do
+				for _, v in ipairs(Workspace:GetDescendants()) do
+					if not autoTouchEnabled then break end
+					if v:IsA("TouchTransmitter") and firetouchinterest then
+						local part = v.Parent
+						local localRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+						if part and localRoot then
+							pcall(function()
+								firetouchinterest(localRoot, part, 0)
+								task.wait()
+								firetouchinterest(localRoot, part, 1)
+							end)
+						end
+					end
+				end
+				task.wait(0.5)
+			end
+		end)
+	end
 end)
 
--- 4. Toggle Loop Fire All ClickDetectors
-addToggle("Loop ClickDetectors", false, function(bool)
-    autoClickEnabled = bool
-    if autoClickEnabled then
-        task.spawn(function()
-            while autoClickEnabled do
-                for _, v in ipairs(Workspace:GetDescendants()) do
-                    if not autoClickEnabled then break end
-                    if v:IsA("ClickDetector") and fireclickdetector then
-                        pcall(function()
-                            fireclickdetector(v)
-                        end)
-                    end
-                end
-                task.wait(0.5)
-            end
-        end)
-    end
+-- 4. Saklar Loop Fire All ClickDetectors
+AutomationsTab:Saklar("Loop ClickDetectors", function(bool)
+	autoClickEnabled = bool
+	if autoClickEnabled then
+		task.spawn(function()
+			while autoClickEnabled do
+				for _, v in ipairs(Workspace:GetDescendants()) do
+					if not autoClickEnabled then break end
+					if v:IsA("ClickDetector") and fireclickdetector then
+						pcall(function()
+							fireclickdetector(v)
+						end)
+					end
+				end
+				task.wait(0.5)
+			end
+		end)
+	end
 end)
 
--- 5. Toggle Loop Fire All ProximityPrompts
-addToggle("Loop ProximityPrompts", false, function(bool)
-    autoPromptEnabled = bool
-    if autoPromptEnabled then
-        task.spawn(function()
-            while autoPromptEnabled do
-                for _, v in ipairs(Workspace:GetDescendants()) do
-                    if not autoPromptEnabled then break end
-                    if v:IsA("ProximityPrompt") and fireproximityprompt then
-                        pcall(function()
-                            fireproximityprompt(v)
-                        end)
-                    end
-                end
-                task.wait(0.5)
-            end
-        end)
-    end
+-- 5. Saklar Loop Fire All ProximityPrompts
+AutomationsTab:Saklar("Loop ProximityPrompts", function(bool)
+	autoPromptEnabled = bool
+	if autoPromptEnabled then
+		task.spawn(function()
+			while autoPromptEnabled do
+				for _, v in ipairs(Workspace:GetDescendants()) do
+					if not autoPromptEnabled then break end
+					if v:IsA("ProximityPrompt") and fireproximityprompt then
+						pcall(function()
+							fireproximityprompt(v)
+						end)
+					end
+				end
+				task.wait(0.5)
+			end
+		end)
+	end
 end)
 
-addSection("─── Karakter & Tools ───")
-
+-- [[ FITUR KARAKTER & TOOLS ]]
 -- 6. Slider WalkSpeed
-addSlider("WalkSpeed", 16, 250, 16, function(v)
-    currentWalkSpeed = v
-    local character = LocalPlayer.Character
-    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-    if humanoid then
-        humanoid.WalkSpeed = currentWalkSpeed
-    end
+KarakterTab:Slider("WalkSpeed", 16, 250, 16, function(nilai)
+	currentWalkSpeed = nilai
+	local character = LocalPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		humanoid.WalkSpeed = currentWalkSpeed
+	end
 end)
 
+-- Sinkronisasi WalkSpeed saat karakter respawn
 LocalPlayer.CharacterAdded:Connect(function(character)
-    local humanoid = character:WaitForChild("Humanoid", 5)
-    if humanoid then
-        humanoid.WalkSpeed = currentWalkSpeed
-    end
+	local humanoid = character:WaitForChild("Humanoid", 5)
+	if humanoid then
+		humanoid.WalkSpeed = currentWalkSpeed
+	end
 end)
 
--- 7. Button Equip All Tools
-addButton("Equip All Tools", function()
-    local Backpack = LocalPlayer:FindFirstChild("Backpack")
-    local Character = LocalPlayer.Character
-    if Backpack and Character then
-        for _, v in ipairs(Backpack:GetChildren()) do
-            if v:IsA("Tool") then
-                v.Parent = Character
-            end
-        end
-    end
+-- 7. Tombol Equip All Tools
+KarakterTab:Tombol("Equip All Tools", function()
+	local Backpack = LocalPlayer:FindFirstChild("Backpack")
+	local Character = LocalPlayer.Character
+	if Backpack and Character then
+		for _, v in ipairs(Backpack:GetChildren()) do
+			if v:IsA("Tool") then
+				v.Parent = Character
+			end
+		end
+		Window:Notif("Semua tool di-equip")
+	end
 end)
 
--- 8. Button Force Drop Tool
-addButton("Force Drop Tool", function()
-    local Character = LocalPlayer.Character
-    if Character then
-        for _, v in ipairs(Character:GetChildren()) do
-            if v:IsA("Tool") then
-                v.Parent = Workspace
-            end
-        end
-    end
-end)
-
--- [[ INTERAKSI TOMBOL HEADER ]]
-minBtn.MouseEnter:Connect(function()
-    TweenService:Create(minBtn, TweenInfo.new(0.15), {BackgroundColor3 = MIN_HOVER}):Play()
-end)
-
-minBtn.MouseLeave:Connect(function()
-    TweenService:Create(minBtn, TweenInfo.new(0.15), {BackgroundColor3 = MIN_NORMAL}):Play()
-end)
-
-minBtn.MouseButton1Down:Connect(function()
-    TweenService:Create(minBtn, TweenInfo.new(0.05), {BackgroundColor3 = Color3.fromRGB(20, 10, 5)}):Play()
-    TweenService:Create(minScale, TweenInfo.new(0.07, Enum.EasingStyle.Linear), {Scale = 0.93}):Play()
-    task.delay(0.07, function()
-        TweenService:Create(minBtn, TweenInfo.new(0.18), {BackgroundColor3 = MIN_NORMAL}):Play()
-        TweenService:Create(minScale, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
-    end)
-end)
-
-closeBtn.MouseEnter:Connect(function()
-    TweenService:Create(closeBtn, TweenInfo.new(0.15), {BackgroundColor3 = CLOSE_HOVER}):Play()
-end)
-
-closeBtn.MouseLeave:Connect(function()
-    TweenService:Create(closeBtn, TweenInfo.new(0.15), {BackgroundColor3 = CLOSE_NORMAL}):Play()
-end)
-
-closeBtn.MouseButton1Down:Connect(function()
-    TweenService:Create(closeBtn, TweenInfo.new(0.05), {BackgroundColor3 = Color3.fromRGB(30, 5, 5)}):Play()
-    TweenService:Create(closeScale, TweenInfo.new(0.07, Enum.EasingStyle.Linear), {Scale = 0.93}):Play()
-end)
-
-closeBtn.MouseButton1Click:Connect(function()
-    autoTouchEnabled = false
-    autoClickEnabled = false
-    autoPromptEnabled = false
-    if promptSignal then
-        promptSignal:Disconnect()
-        promptSignal = nil
-    end
-
-    local tweenClose = TweenService:Create(main, TweenInfo.new(0.2, Enum.EasingStyle.Quint), {
-        Size = UDim2.new(0, 0, 0, 0),
-        BackgroundTransparency = 1
-    })
-    tweenClose:Play()
-    tweenClose.Completed:Connect(function()
-        gui:Destroy()
-    end)
-end)
-
-minBtn.MouseButton1Click:Connect(function()
-    minimized = true
-    floatingIcon.Position = main.Position
-
-    local tweenOut = TweenService:Create(main, TweenInfo.new(0.2, Enum.EasingStyle.Quint), {
-        Size = UDim2.new(0, MINI_W, 0, MINI_H),
-        BackgroundTransparency = 1
-    })
-
-    tweenOut:Play()
-    tweenOut.Completed:Connect(function()
-        if minimized then
-            main.Visible = false
-            floatingIcon.Visible = true
-        end
-    end)
-end)
-
-floatingIcon.MouseButton1Click:Connect(function()
-    minimized = false
-    main.Position = floatingIcon.Position
-    main.Visible = true
-    floatingIcon.Visible = false
-
-    main.Size = UDim2.new(0, MINI_W, 0, MINI_H)
-    main.BackgroundTransparency = 1
-
-    local tweenIn = TweenService:Create(main, TweenInfo.new(0.3, Enum.EasingStyle.Quint), {
-        Size = UDim2.new(0, FULL_W, 0, FULL_H),
-        BackgroundTransparency = 0.15
-    })
-    tweenIn:Play()
-end)
-
--- [[ SISTEM DRAGGING (PERBAIKAN) ]]
-do
-    local dragging, dragStart, startPos, dragTarget = false, nil, nil, nil
-
-    local function applyDrag(handleObj, moveObj)
-        handleObj.InputBegan:Connect(function(i)
-            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-                local abs = moveObj.AbsolutePosition
-                moveObj.Position = UDim2.new(0, abs.X, 0, abs.Y)
-                dragging = true
-                dragTarget = moveObj
-                dragStart = i.Position
-                startPos = moveObj.Position
-            end
-        end)
-    end
-
-    applyDrag(header, main)
-    applyDrag(floatingIcon, floatingIcon)
-
-    UserInputService.InputChanged:Connect(function(i)
-        if not dragging or not dragTarget then return end
-        if i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch then
-            local d = i.Position - dragStart
-            local vp = workspace.CurrentCamera.ViewportSize
-            local gs = dragTarget.AbsoluteSize
-
-            dragTarget.Position = UDim2.new(
-                0,
-                math.clamp(startPos.X.Offset + d.X, 0, math.max(0, vp.X - gs.X)),
-                0,
-                math.clamp(startPos.Y.Offset + d.Y, 0, math.max(0, vp.Y - gs.Y))
-            )
-        end
-    end)
-
-    UserInputService.InputEnded:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-            dragTarget = nil
-        end
-    end)
-end
-
--- [[ ANIMASI GRADIENT BORDER ]]
-RunService.RenderStepped:Connect(function()
-    local off = Vector2.new(math.sin(tick() * 2.8), 0)
-    for _, g in ipairs(allGrads) do
-        g.Offset = off
-    end
+-- 8. Tombol Force Drop Tool
+KarakterTab:Tombol("Force Drop Tool", function()
+	local Character = LocalPlayer.Character
+	if Character then
+		for _, v in ipairs(Character:GetChildren()) do
+			if v:IsA("Tool") then
+				v.Parent = Workspace
+			end
+		end
+		Window:Notif("Tool di-drop ke Workspace")
+	end
 end)
