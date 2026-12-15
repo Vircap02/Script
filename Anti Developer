@@ -18,25 +18,46 @@ local TARGET_RANKS = {
 	["staff"] = true,
 }
 
-local CHECK_INTERVAL = 5
-local HOP_COOLDOWN = 8
+local CHECK_INTERVAL = 1
+local HOP_COOLDOWN = 5
 
 local Library = loadstring(game:HttpGet(SCRIPT_URL))()
 
-local Window = Library.new({judul = "Panel Saya", subjudul = "versi 1.0"})
+local Window = Library.new({judul = "ANTI DEVELOPER", subjudul = "Made by Virgoboy"})
 local Utama = Window:Tab("Utama")
 
-local activeGroupId = DEFAULT_GROUP_ID
+local activeGroupIds = { DEFAULT_GROUP_ID }
+local watchedUserIds = {}
+local watchedUsernames = {}
+
 local autoHopEnabled = false
 local isHopping = false
 local visitedServers = {}
 
-local function parseCommunityId(rawInput)
+-- Pisahkan input banyak dengan koma, titik koma, atau baris baru
+local function splitMultiInput(rawInput)
+	local items = {}
 	if type(rawInput) ~= "string" then
+		return items
+	end
+
+	local normalized = rawInput:gsub("[;\r\n]+", ",")
+	for token in string.gmatch(normalized, "[^,]+") do
+		local trimmed = token:match("^%s*(.-)%s*$")
+		if trimmed ~= "" then
+			table.insert(items, trimmed)
+		end
+	end
+	return items
+end
+
+-- Ekstrak angka ID dari input angka langsung atau URL komunitas/grup Roblox
+local function parseCommunityId(token)
+	if type(token) ~= "string" then
 		return nil
 	end
 
-	local trimmed = rawInput:match("^%s*(.-)%s*$")
+	local trimmed = token:match("^%s*(.-)%s*$")
 	if trimmed == "" then
 		return nil
 	end
@@ -56,6 +77,47 @@ local function parseCommunityId(rawInput)
 	end
 
 	return nil
+end
+
+-- Parse daftar ID/link komunitas (bisa banyak)
+local function parseCommunityList(rawInput)
+	local ids = {}
+	local seen = {}
+	for _, token in ipairs(splitMultiInput(rawInput)) do
+		local id = parseCommunityId(token)
+		if id and not seen[id] then
+			seen[id] = true
+			table.insert(ids, id)
+		end
+	end
+	return ids
+end
+
+-- Parse daftar User ID dan/atau Username (bisa banyak, awalan @ opsional)
+local function parseUserTargets(rawInput)
+	local userIds = {}
+	local usernames = {}
+
+	for _, token in ipairs(splitMultiInput(rawInput)) do
+		local clean = token:match("^@*(.-)$"):match("^%s*(.-)%s*$")
+		if clean ~= "" then
+			if clean:match("^%d+$") then
+				userIds[tonumber(clean)] = true
+			else
+				usernames[string.lower(clean)] = true
+			end
+		end
+	end
+
+	return userIds, usernames
+end
+
+local function countMapKeys(tbl)
+	local n = 0
+	for _ in pairs(tbl) do
+		n += 1
+	end
+	return n
 end
 
 local function getGuiRoots()
@@ -79,7 +141,6 @@ local function getGuiRoots()
 	return roots
 end
 
--- Cari container milik elemen "Cek & Server Hop Sekarang" agar TextBox masuk ke dalam tab Utama
 local function findUtamaContentContainer()
 	for _, root in ipairs(getGuiRoots()) do
 		for _, desc in ipairs(root:GetDescendants()) do
@@ -104,107 +165,126 @@ local function findUtamaContentContainer()
 	return nil
 end
 
-local function mountTextBoxInUtama(defaultValue, onChanged)
-	-- Coba method bawaan library terlebih dahulu
-	for _, name in ipairs({ "Input", "Textbox", "InputBox", "TextBox", "KotakTeks" }) do
-		if type(Utama[name]) == "function" then
-			local ok = pcall(function()
-				Utama[name](Utama, "ID / Link Komunitas", tostring(defaultValue), onChanged)
-			end)
-			if ok then
-				return
-			end
-		end
-	end
-
+-- Pasang 2 TextBox di dalam UI tab Utama: (1) ID/Link Komunitas, (2) User ID / Username
+local function mountInputsInUtama(defaultCommunityValue, onCommunityChanged, onUsersChanged)
 	task.wait(0.15)
 	local container = findUtamaContentContainer()
 	if not container then
 		return
 	end
 
-	local old = container:FindFirstChild("CommunityIdCard")
-	if old then
-		old:Destroy()
+	for _, name in ipairs({ "CommunityIdCard", "UserTargetCard" }) do
+		local old = container:FindFirstChild(name)
+		if old then
+			old:Destroy()
+		end
 	end
 
-	local card = Instance.new("Frame")
-	card.Name = "CommunityIdCard"
-	card.Size = UDim2.new(1, -16, 0, 68)
-	card.BackgroundColor3 = Color3.fromRGB(36, 38, 43)
-	card.BorderSizePixel = 0
-	card.LayoutOrder = 999
-	card.Parent = container
+	local function makeBoxCard(cardName, titleText, defaultText, placeholderText, layoutOrder, callback)
+		local card = Instance.new("Frame")
+		card.Name = cardName
+		card.Size = UDim2.new(1, -16, 0, 68)
+		card.BackgroundColor3 = Color3.fromRGB(36, 38, 43)
+		card.BorderSizePixel = 0
+		card.LayoutOrder = layoutOrder
+		card.Parent = container
 
-	local cardCorner = Instance.new("UICorner")
-	cardCorner.CornerRadius = UDim.new(0, 8)
-	cardCorner.Parent = card
+		local cardCorner = Instance.new("UICorner")
+		cardCorner.CornerRadius = UDim.new(0, 8)
+		cardCorner.Parent = card
 
-	local label = Instance.new("TextLabel")
-	label.Size = UDim2.new(1, -20, 0, 18)
-	label.Position = UDim2.fromOffset(10, 6)
-	label.BackgroundTransparency = 1
-	label.Text = "ID / Link Komunitas"
-	label.TextColor3 = Color3.fromRGB(230, 232, 238)
-	label.TextSize = 13
-	label.Font = Enum.Font.GothamMedium
-	label.TextXAlignment = Enum.TextXAlignment.Left
-	label.Parent = card
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.new(1, -20, 0, 18)
+		label.Position = UDim2.fromOffset(10, 6)
+		label.BackgroundTransparency = 1
+		label.Text = titleText
+		label.TextColor3 = Color3.fromRGB(230, 232, 238)
+		label.TextSize = 13
+		label.Font = Enum.Font.GothamMedium
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.Parent = card
 
-	local box = Instance.new("TextBox")
-	box.Name = "CommunityIdTextBox"
-	box.Size = UDim2.new(1, -20, 0, 30)
-	box.Position = UDim2.fromOffset(10, 29)
-	box.BackgroundColor3 = Color3.fromRGB(24, 25, 29)
-	box.Text = tostring(defaultValue)
-	box.PlaceholderText = "Masukkan ID atau link komunitas..."
-	box.TextColor3 = Color3.fromRGB(255, 255, 255)
-	box.PlaceholderColor3 = Color3.fromRGB(145, 150, 160)
-	box.TextSize = 12
-	box.Font = Enum.Font.Gotham
-	box.ClearTextOnFocus = false
-	box.TextTruncate = Enum.TextTruncate.AtEnd
-	box.Parent = card
+		local box = Instance.new("TextBox")
+		box.Name = cardName .. "Box"
+		box.Size = UDim2.new(1, -20, 0, 30)
+		box.Position = UDim2.fromOffset(10, 29)
+		box.BackgroundColor3 = Color3.fromRGB(24, 25, 29)
+		box.Text = tostring(defaultText)
+		box.PlaceholderText = placeholderText
+		box.TextColor3 = Color3.fromRGB(255, 255, 255)
+		box.PlaceholderColor3 = Color3.fromRGB(145, 150, 160)
+		box.TextSize = 12
+		box.Font = Enum.Font.Gotham
+		box.ClearTextOnFocus = false
+		box.TextTruncate = Enum.TextTruncate.AtEnd
+		box.Parent = card
 
-	local boxCorner = Instance.new("UICorner")
-	boxCorner.CornerRadius = UDim.new(0, 6)
-	boxCorner.Parent = box
+		local boxCorner = Instance.new("UICorner")
+		boxCorner.CornerRadius = UDim.new(0, 6)
+		boxCorner.Parent = box
 
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = Color3.fromRGB(70, 130, 240)
-	stroke.Thickness = 1
-	stroke.Parent = box
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.fromRGB(70, 130, 240)
+		stroke.Thickness = 1
+		stroke.Parent = box
 
-	box.FocusLost:Connect(function()
-		onChanged(box.Text)
-	end)
+		box.FocusLost:Connect(function()
+			callback(box.Text)
+		end)
+	end
+
+	makeBoxCard(
+		"CommunityIdCard",
+		"ID / Link Komunitas (bisa banyak, pisah koma)",
+		tostring(defaultCommunityValue),
+		"Contoh: 112927495, https://www.roblox.com/share/g/...",
+		998,
+		onCommunityChanged
+	)
+
+	makeBoxCard(
+		"UserTargetCard",
+		"User ID / Username (bisa banyak, pisah koma)",
+		"",
+		"Contoh: User1, 12345678, @User2",
+		999,
+		onUsersChanged
+	)
 end
 
-local function isStaffPlayer(player)
+-- Cek apakah pemain cocok dengan daftar User ID / Username atau rank Dev/Admin di komunitas aktif
+local function isTargetPlayer(player)
 	if player == LOCAL_PLAYER then
 		return false
 	end
 
-	local ok, roleName = pcall(function()
-		return player:GetRoleInGroup(activeGroupId)
-	end)
-
-	if not ok or type(roleName) ~= "string" then
-		return false
+	if watchedUserIds[player.UserId] then
+		return true, "Target UserId (" .. tostring(player.UserId) .. ")"
 	end
 
-	local normalized = string.lower(roleName)
-	if TARGET_RANKS[normalized] then
-		return true, roleName
+	local lowerName = string.lower(player.Name)
+	local lowerDisplay = string.lower(player.DisplayName or "")
+	if watchedUsernames[lowerName] or (lowerDisplay ~= "" and watchedUsernames[lowerDisplay]) then
+		return true, "Target Username (" .. player.Name .. ")"
 	end
 
-	if string.find(normalized, "dev", 1, true)
-		or string.find(normalized, "admin", 1, true)
-		or string.find(normalized, "mod", 1, true)
-		or string.find(normalized, "staff", 1, true)
-		or string.find(normalized, "owner", 1, true)
-	then
-		return true, roleName
+	for _, groupId in ipairs(activeGroupIds) do
+		local ok, roleName = pcall(function()
+			return player:GetRoleInGroup(groupId)
+		end)
+
+		if ok and type(roleName) == "string" then
+			local normalized = string.lower(roleName)
+			if TARGET_RANKS[normalized]
+				or string.find(normalized, "dev", 1, true)
+				or string.find(normalized, "admin", 1, true)
+				or string.find(normalized, "mod", 1, true)
+				or string.find(normalized, "staff", 1, true)
+				or string.find(normalized, "owner", 1, true)
+			then
+				return true, string.format("%s [Grup %d]", roleName, groupId)
+			end
+		end
 	end
 
 	return false
@@ -236,13 +316,13 @@ local function fetchServerPage(placeId, cursor)
 	return data
 end
 
-local function serverHop()
+local function serverHop(reasonText)
 	if isHopping or not autoHopEnabled then
 		return
 	end
 	isHopping = true
 
-	Window:Notif("Dev/Admin terdeteksi! Pindah server...")
+	Window:Notif((reasonText or "Target terdeteksi!") .. " - Pindah server...")
 
 	local placeId = game.PlaceId
 	local currentJobId = game.JobId
@@ -302,20 +382,21 @@ end
 
 local function scanCurrentServer()
 	for _, player in ipairs(Players:GetPlayers()) do
-		local found, roleName = isStaffPlayer(player)
+		local found, reason = isTargetPlayer(player)
 		if found then
-			Window:Notif(string.format("Terdeteksi %s (%s)", player.Name, roleName))
-			serverHop()
+			local info = string.format("Terdeteksi %s (%s)", player.Name, reason)
+			Window:Notif(info)
+			serverHop(info)
 			return true
 		end
 	end
 	return false
 end
 
-Utama:Saklar("Auto Server Hop (Dev/Admin)", function(on)
+Utama:Saklar("Auto Server Hop (Dev/Admin/Target)", function(on)
 	autoHopEnabled = on
 	if on then
-		Window:Notif("Auto Server Hop aktif (ID: " .. tostring(activeGroupId) .. ")")
+		Window:Notif("Auto Server Hop aktif")
 		task.spawn(scanCurrentServer)
 	else
 		Window:Notif("Auto Server Hop nonaktif")
@@ -327,33 +408,48 @@ Utama:Tombol("Cek & Server Hop Sekarang", function()
 	autoHopEnabled = true
 	local found = scanCurrentServer()
 	if not found then
-		Window:Notif("Tidak ada Dev/Admin di server ini.")
+		Window:Notif("Tidak ada target/Dev/Admin di server ini.")
 	end
 	autoHopEnabled = oldState
 end)
 
-mountTextBoxInUtama(DEFAULT_GROUP_ID, function(rawInput)
-	local parsedId = parseCommunityId(rawInput)
-	if parsedId then
-		activeGroupId = parsedId
-		Window:Notif("ID Komunitas diatur ke: " .. tostring(activeGroupId))
+mountInputsInUtama(
+	DEFAULT_GROUP_ID,
+	function(rawInput)
+		local parsedIds = parseCommunityList(rawInput)
+		if #parsedIds > 0 then
+			activeGroupIds = parsedIds
+			Window:Notif("Komunitas aktif (" .. tostring(#activeGroupIds) .. "): " .. table.concat(activeGroupIds, ", "))
+			if autoHopEnabled and not isHopping then
+				task.spawn(scanCurrentServer)
+			end
+		else
+			Window:Notif("ID/link komunitas tidak valid.")
+		end
+	end,
+	function(rawInput)
+		local ids, names = parseUserTargets(rawInput)
+		watchedUserIds = ids
+		watchedUsernames = names
+		local totalIds = countMapKeys(watchedUserIds)
+		local totalNames = countMapKeys(watchedUsernames)
+		Window:Notif(string.format("Target tersimpan: %d User ID, %d Username", totalIds, totalNames))
 		if autoHopEnabled and not isHopping then
 			task.spawn(scanCurrentServer)
 		end
-	else
-		Window:Notif("ID atau link komunitas tidak valid.")
 	end
-end)
+)
 
 Players.PlayerAdded:Connect(function(player)
 	if not autoHopEnabled or isHopping then
 		return
 	end
 	task.wait(1)
-	local found, roleName = isStaffPlayer(player)
+	local found, reason = isTargetPlayer(player)
 	if found then
-		Window:Notif(string.format("%s (%s) masuk server!", player.Name, roleName))
-		serverHop()
+		local info = string.format("%s (%s) masuk!", player.Name, reason)
+		Window:Notif(info)
+		serverHop(info)
 	end
 end)
 
