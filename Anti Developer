@@ -1,0 +1,367 @@
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
+
+local LOCAL_PLAYER = Players.LocalPlayer
+local DEFAULT_GROUP_ID = 112927495
+local SCRIPT_URL = "https://raw.githubusercontent.com/Vircap02/Library/refs/heads/main/library.lua"
+
+local TARGET_RANKS = {
+	["developer"] = true,
+	["dev"] = true,
+	["admin"] = true,
+	["administrator"] = true,
+	["owner"] = true,
+	["founder"] = true,
+	["moderator"] = true,
+	["mod"] = true,
+	["staff"] = true,
+}
+
+local CHECK_INTERVAL = 5
+local HOP_COOLDOWN = 8
+
+local Library = loadstring(game:HttpGet(SCRIPT_URL))()
+
+local Window = Library.new({judul = "Panel Saya", subjudul = "versi 1.0"})
+local Utama = Window:Tab("Utama")
+
+local activeGroupId = DEFAULT_GROUP_ID
+local autoHopEnabled = false
+local isHopping = false
+local visitedServers = {}
+
+local function parseCommunityId(rawInput)
+	if type(rawInput) ~= "string" then
+		return nil
+	end
+
+	local trimmed = rawInput:match("^%s*(.-)%s*$")
+	if trimmed == "" then
+		return nil
+	end
+
+	if trimmed:match("^%d+$") then
+		return tonumber(trimmed)
+	end
+
+	local idFromPath =
+		trimmed:match("/share/g/(%d+)")
+		or trimmed:match("/communities/(%d+)")
+		or trimmed:match("/groups/(%d+)")
+		or trimmed:match("[/%-](%d+)[/%?#]?$")
+
+	if idFromPath then
+		return tonumber(idFromPath)
+	end
+
+	return nil
+end
+
+local function getGuiRoots()
+	local roots = {}
+	if gethui then
+		local ok, h = pcall(gethui)
+		if ok and h then
+			table.insert(roots, h)
+		end
+	end
+	local pg = LOCAL_PLAYER:FindFirstChildOfClass("PlayerGui")
+	if pg then
+		table.insert(roots, pg)
+	end
+	local okCore, coreGui = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	if okCore and coreGui then
+		table.insert(roots, coreGui)
+	end
+	return roots
+end
+
+-- Cari container milik elemen "Cek & Server Hop Sekarang" agar TextBox masuk ke dalam tab Utama
+local function findUtamaContentContainer()
+	for _, root in ipairs(getGuiRoots()) do
+		for _, desc in ipairs(root:GetDescendants()) do
+			if (desc:IsA("TextLabel") or desc:IsA("TextButton")) and desc.Text == "Cek & Server Hop Sekarang" then
+				local curr = desc.Parent
+				for _ = 1, 6 do
+					if not curr then
+						break
+					end
+					if curr:IsA("ScrollingFrame") or curr:IsA("CanvasGroup") or curr:IsA("Frame") then
+						local hasLayout = curr:FindFirstChildWhichIsA("UIListLayout") or curr:FindFirstChildWhichIsA("UIGridLayout")
+						if hasLayout or curr:IsA("ScrollingFrame") then
+							return curr
+						end
+					end
+					curr = curr.Parent
+				end
+				return desc.Parent
+			end
+		end
+	end
+	return nil
+end
+
+local function mountTextBoxInUtama(defaultValue, onChanged)
+	-- Coba method bawaan library terlebih dahulu
+	for _, name in ipairs({ "Input", "Textbox", "InputBox", "TextBox", "KotakTeks" }) do
+		if type(Utama[name]) == "function" then
+			local ok = pcall(function()
+				Utama[name](Utama, "ID / Link Komunitas", tostring(defaultValue), onChanged)
+			end)
+			if ok then
+				return
+			end
+		end
+	end
+
+	task.wait(0.15)
+	local container = findUtamaContentContainer()
+	if not container then
+		return
+	end
+
+	local old = container:FindFirstChild("CommunityIdCard")
+	if old then
+		old:Destroy()
+	end
+
+	local card = Instance.new("Frame")
+	card.Name = "CommunityIdCard"
+	card.Size = UDim2.new(1, -16, 0, 68)
+	card.BackgroundColor3 = Color3.fromRGB(36, 38, 43)
+	card.BorderSizePixel = 0
+	card.LayoutOrder = 999
+	card.Parent = container
+
+	local cardCorner = Instance.new("UICorner")
+	cardCorner.CornerRadius = UDim.new(0, 8)
+	cardCorner.Parent = card
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, -20, 0, 18)
+	label.Position = UDim2.fromOffset(10, 6)
+	label.BackgroundTransparency = 1
+	label.Text = "ID / Link Komunitas"
+	label.TextColor3 = Color3.fromRGB(230, 232, 238)
+	label.TextSize = 13
+	label.Font = Enum.Font.GothamMedium
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.Parent = card
+
+	local box = Instance.new("TextBox")
+	box.Name = "CommunityIdTextBox"
+	box.Size = UDim2.new(1, -20, 0, 30)
+	box.Position = UDim2.fromOffset(10, 29)
+	box.BackgroundColor3 = Color3.fromRGB(24, 25, 29)
+	box.Text = tostring(defaultValue)
+	box.PlaceholderText = "Masukkan ID atau link komunitas..."
+	box.TextColor3 = Color3.fromRGB(255, 255, 255)
+	box.PlaceholderColor3 = Color3.fromRGB(145, 150, 160)
+	box.TextSize = 12
+	box.Font = Enum.Font.Gotham
+	box.ClearTextOnFocus = false
+	box.TextTruncate = Enum.TextTruncate.AtEnd
+	box.Parent = card
+
+	local boxCorner = Instance.new("UICorner")
+	boxCorner.CornerRadius = UDim.new(0, 6)
+	boxCorner.Parent = box
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(70, 130, 240)
+	stroke.Thickness = 1
+	stroke.Parent = box
+
+	box.FocusLost:Connect(function()
+		onChanged(box.Text)
+	end)
+end
+
+local function isStaffPlayer(player)
+	if player == LOCAL_PLAYER then
+		return false
+	end
+
+	local ok, roleName = pcall(function()
+		return player:GetRoleInGroup(activeGroupId)
+	end)
+
+	if not ok or type(roleName) ~= "string" then
+		return false
+	end
+
+	local normalized = string.lower(roleName)
+	if TARGET_RANKS[normalized] then
+		return true, roleName
+	end
+
+	if string.find(normalized, "dev", 1, true)
+		or string.find(normalized, "admin", 1, true)
+		or string.find(normalized, "mod", 1, true)
+		or string.find(normalized, "staff", 1, true)
+		or string.find(normalized, "owner", 1, true)
+	then
+		return true, roleName
+	end
+
+	return false
+end
+
+local function fetchServerPage(placeId, cursor)
+	local url = string.format(
+		"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s",
+		placeId,
+		cursor and ("&cursor=" .. HttpService:UrlEncode(cursor)) or ""
+	)
+
+	local ok, raw = pcall(function()
+		return game:HttpGet(url)
+	end)
+
+	if not ok or not raw then
+		return nil
+	end
+
+	local decodedOk, data = pcall(function()
+		return HttpService:JSONDecode(raw)
+	end)
+
+	if not decodedOk or type(data) ~= "table" or type(data.data) ~= "table" then
+		return nil
+	end
+
+	return data
+end
+
+local function serverHop()
+	if isHopping or not autoHopEnabled then
+		return
+	end
+	isHopping = true
+
+	Window:Notif("Dev/Admin terdeteksi! Pindah server...")
+
+	local placeId = game.PlaceId
+	local currentJobId = game.JobId
+	visitedServers[currentJobId] = true
+
+	local cursor = nil
+	local candidateServers = {}
+
+	for _ = 1, 5 do
+		if not autoHopEnabled then
+			break
+		end
+
+		local page = fetchServerPage(placeId, cursor)
+		if not page then
+			break
+		end
+
+		for _, server in ipairs(page.data) do
+			local id = server.id
+			local playing = server.playing or 0
+			local maxPlayers = server.maxPlayers or 0
+
+			if type(id) == "string"
+				and id ~= ""
+				and id ~= currentJobId
+				and not visitedServers[id]
+				and playing < maxPlayers
+			then
+				table.insert(candidateServers, id)
+			end
+		end
+
+		if #candidateServers >= 10 or not page.nextPageCursor then
+			break
+		end
+		cursor = page.nextPageCursor
+	end
+
+	if autoHopEnabled then
+		if #candidateServers > 0 then
+			local chosenId = candidateServers[math.random(1, #candidateServers)]
+			visitedServers[chosenId] = true
+			pcall(function()
+				TeleportService:TeleportToPlaceInstance(placeId, chosenId, LOCAL_PLAYER)
+			end)
+		else
+			pcall(function()
+				TeleportService:Teleport(placeId, LOCAL_PLAYER)
+			end)
+		end
+	end
+
+	task.wait(HOP_COOLDOWN)
+	isHopping = false
+end
+
+local function scanCurrentServer()
+	for _, player in ipairs(Players:GetPlayers()) do
+		local found, roleName = isStaffPlayer(player)
+		if found then
+			Window:Notif(string.format("Terdeteksi %s (%s)", player.Name, roleName))
+			serverHop()
+			return true
+		end
+	end
+	return false
+end
+
+Utama:Saklar("Auto Server Hop (Dev/Admin)", function(on)
+	autoHopEnabled = on
+	if on then
+		Window:Notif("Auto Server Hop aktif (ID: " .. tostring(activeGroupId) .. ")")
+		task.spawn(scanCurrentServer)
+	else
+		Window:Notif("Auto Server Hop nonaktif")
+	end
+end)
+
+Utama:Tombol("Cek & Server Hop Sekarang", function()
+	local oldState = autoHopEnabled
+	autoHopEnabled = true
+	local found = scanCurrentServer()
+	if not found then
+		Window:Notif("Tidak ada Dev/Admin di server ini.")
+	end
+	autoHopEnabled = oldState
+end)
+
+mountTextBoxInUtama(DEFAULT_GROUP_ID, function(rawInput)
+	local parsedId = parseCommunityId(rawInput)
+	if parsedId then
+		activeGroupId = parsedId
+		Window:Notif("ID Komunitas diatur ke: " .. tostring(activeGroupId))
+		if autoHopEnabled and not isHopping then
+			task.spawn(scanCurrentServer)
+		end
+	else
+		Window:Notif("ID atau link komunitas tidak valid.")
+	end
+end)
+
+Players.PlayerAdded:Connect(function(player)
+	if not autoHopEnabled or isHopping then
+		return
+	end
+	task.wait(1)
+	local found, roleName = isStaffPlayer(player)
+	if found then
+		Window:Notif(string.format("%s (%s) masuk server!", player.Name, roleName))
+		serverHop()
+	end
+end)
+
+task.spawn(function()
+	while true do
+		task.wait(CHECK_INTERVAL)
+		if autoHopEnabled and not isHopping then
+			scanCurrentServer()
+		end
+	end
+end)
